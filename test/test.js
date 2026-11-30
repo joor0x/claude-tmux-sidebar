@@ -194,7 +194,7 @@ const vscode = {
 };
 
 const source = fs.readFileSync(path.join(root, 'extension.js'), 'utf8')
-  + '\nmodule.exports.__test = { ClaudeTmuxView, sessionName, accentChannels, derivedAccent, derivedMark, decodeEscapes, AGENT_DETECTION, paneIdentity, identityMatches, STATE_HOOK_SCRIPT, setStateHookDir, codexHookArgs, tomlString, listPiSessions, piSessionDir, piExtensionPath, ensurePiExtension, removePiExtension, PI_EXTENSION, customAgentSpecs, registerCustomAgents, freeAgentId, mirroredSessionNames, baseSessionName, setMirrorStore, mirroredAgentEntries, codexLaunchArgs, CODEX_CLAUDE_RULES, agentSessionInfo, extractMarkedBlock, sourceHandoffPrompt, findingsPrompt, splitFusedCapture, diffFrameLines, TmuxControlClient, listCodexSessions, readFirstJsonLine, TranscriptTail, listSessions, AGENTS, AGENT_IDS, BUILTIN_AGENTS, BUILTIN_AGENT_IDS, DEFAULT_ENABLED_AGENTS, normalizedEnabledAgents, rebuildAgentRegistry, enabledAgentsChanged, launchArgs, paneLooksLikeAgent, listOpencodeSessions, listHermesSessions, listDevinSessions, devinLaunchArgs, hermesProfileSlug, hermesProfileHome, ensureHermesProfile, launchEnvPrefix, detectionRules, detectState, detectionContext, isRuleLine, explainDetection, DETECTION_REGIONS, OPENCODE_PLUGIN, ensureOpencodePlugin, removeOpencodePlugin, opencodePluginPath, AGENT_PRESETS, promptAddAgentPreset, setTmuxTimeouts, limitWindow, extractLimitWindows, rateLimitsFromRollout, STATUSLINE_SCRIPT, userHasClaudeStatusline, ensureStateHookAssets, limitsFromCodexbar, limitsFromAgy, limitsFromClaudeOauth, agyWindowMinutes };';
+  + '\nmodule.exports.__test = { ClaudeTmuxView, sessionName, accentChannels, derivedAccent, derivedMark, decodeEscapes, AGENT_DETECTION, paneIdentity, identityMatches, STATE_HOOK_SCRIPT, setStateHookDir, codexHookArgs, tomlString, listPiSessions, piSessionDir, piExtensionPath, ensurePiExtension, removePiExtension, PI_EXTENSION, customAgentSpecs, registerCustomAgents, freeAgentId, mirroredSessionNames, baseSessionName, baseSessionNameForInstance, parseInstanceId, agentTypeOf, agentSpec, formatInstanceId, matchSessionToAgentType, formatTerminalPath, uriToHostPath, setMirrorStore, mirroredAgentEntries, codexLaunchArgs, CODEX_CLAUDE_RULES, agentSessionInfo, extractMarkedBlock, sourceHandoffPrompt, findingsPrompt, splitFusedCapture, diffFrameLines, TmuxControlClient, listCodexSessions, readFirstJsonLine, TranscriptTail, listSessions, AGENTS, AGENT_IDS, BUILTIN_AGENTS, BUILTIN_AGENT_IDS, DEFAULT_ENABLED_AGENTS, normalizedEnabledAgents, rebuildAgentRegistry, enabledAgentsChanged, launchArgs, paneLooksLikeAgent, listOpencodeSessions, listHermesSessions, listDevinSessions, devinLaunchArgs, hermesProfileSlug, hermesProfileHome, ensureHermesProfile, launchEnvPrefix, detectionRules, detectState, detectionContext, isRuleLine, explainDetection, DETECTION_REGIONS, OPENCODE_PLUGIN, ensureOpencodePlugin, removeOpencodePlugin, opencodePluginPath, AGENT_PRESETS, promptAddAgentPreset, setTmuxTimeouts, limitWindow, extractLimitWindows, rateLimitsFromRollout, STATUSLINE_SCRIPT, userHasClaudeStatusline, ensureStateHookAssets, limitsFromCodexbar, limitsFromAgy, limitsFromClaudeOauth, agyWindowMinutes };';
 const moduleUnderTest = { exports: {} };
 const sandbox = {
   module: moduleUnderTest,
@@ -215,7 +215,7 @@ const sandbox = {
   clearInterval,
 };
 vm.runInNewContext(source, sandbox, { filename: 'extension.js' });
-const { ClaudeTmuxView, sessionName, accentChannels, derivedAccent, derivedMark, decodeEscapes, AGENT_DETECTION, paneIdentity, identityMatches, STATE_HOOK_SCRIPT, setStateHookDir, codexHookArgs, tomlString, listPiSessions, piSessionDir, piExtensionPath, ensurePiExtension, removePiExtension, PI_EXTENSION, customAgentSpecs, registerCustomAgents, freeAgentId, mirroredSessionNames, baseSessionName, setMirrorStore, mirroredAgentEntries, codexLaunchArgs, CODEX_CLAUDE_RULES, agentSessionInfo, extractMarkedBlock, sourceHandoffPrompt, findingsPrompt, splitFusedCapture, diffFrameLines, TmuxControlClient, listCodexSessions, readFirstJsonLine, TranscriptTail, listSessions, AGENTS, AGENT_IDS, BUILTIN_AGENTS, BUILTIN_AGENT_IDS, DEFAULT_ENABLED_AGENTS, normalizedEnabledAgents, rebuildAgentRegistry, enabledAgentsChanged, launchArgs, paneLooksLikeAgent, listOpencodeSessions, listHermesSessions, listDevinSessions, devinLaunchArgs, hermesProfileSlug, hermesProfileHome, ensureHermesProfile, launchEnvPrefix, detectionRules, detectState, detectionContext, isRuleLine, explainDetection, DETECTION_REGIONS, OPENCODE_PLUGIN, ensureOpencodePlugin, removeOpencodePlugin, opencodePluginPath, AGENT_PRESETS, promptAddAgentPreset, setTmuxTimeouts, limitWindow, extractLimitWindows, rateLimitsFromRollout, STATUSLINE_SCRIPT, userHasClaudeStatusline, ensureStateHookAssets, limitsFromCodexbar, limitsFromAgy, limitsFromClaudeOauth, agyWindowMinutes } = moduleUnderTest.exports.__test;
+const { ClaudeTmuxView, sessionName, accentChannels, derivedAccent, derivedMark, decodeEscapes, AGENT_DETECTION, paneIdentity, identityMatches, STATE_HOOK_SCRIPT, setStateHookDir, codexHookArgs, tomlString, listPiSessions, piSessionDir, piExtensionPath, ensurePiExtension, removePiExtension, PI_EXTENSION, customAgentSpecs, registerCustomAgents, freeAgentId, mirroredSessionNames, baseSessionName, baseSessionNameForInstance, parseInstanceId, agentTypeOf, agentSpec, formatInstanceId, matchSessionToAgentType, formatTerminalPath, uriToHostPath, setMirrorStore, mirroredAgentEntries, codexLaunchArgs, CODEX_CLAUDE_RULES, agentSessionInfo, extractMarkedBlock, sourceHandoffPrompt, findingsPrompt, splitFusedCapture, diffFrameLines, TmuxControlClient, listCodexSessions, readFirstJsonLine, TranscriptTail, listSessions, AGENTS, AGENT_IDS, BUILTIN_AGENTS, BUILTIN_AGENT_IDS, DEFAULT_ENABLED_AGENTS, normalizedEnabledAgents, rebuildAgentRegistry, enabledAgentsChanged, launchArgs, paneLooksLikeAgent, listOpencodeSessions, listHermesSessions, listDevinSessions, devinLaunchArgs, hermesProfileSlug, hermesProfileHome, ensureHermesProfile, launchEnvPrefix, detectionRules, detectState, detectionContext, isRuleLine, explainDetection, DETECTION_REGIONS, OPENCODE_PLUGIN, ensureOpencodePlugin, removeOpencodePlugin, opencodePluginPath, AGENT_PRESETS, promptAddAgentPreset, setTmuxTimeouts, limitWindow, extractLimitWindows, rateLimitsFromRollout, STATUSLINE_SCRIPT, userHasClaudeStatusline, ensureStateHookAssets, limitsFromCodexbar, limitsFromAgy, limitsFromClaudeOauth, agyWindowMinutes } = moduleUnderTest.exports.__test;
 
 function makeProvider() {
   const provider = new ClaudeTmuxView({
@@ -2842,6 +2842,242 @@ async function run() {
       'the MCP server reports the extension version, not a baked-in patch level');
     const prompt = tools.result.tools.find((tool) => tool.name === 'prompt_agent');
     assert.ok(prompt.inputSchema.properties.raw, 'raw is declared in the prompt_agent schema');
+  }
+
+  // ---- multi-instance support (N simultaneous instances of the same CLI) ---------
+  {
+    assert.deepStrictEqual({ ...parseInstanceId('claude') }, { id: 'claude', agentType: 'claude', instanceNum: 1 });
+    assert.deepStrictEqual({ ...parseInstanceId('claude-2') }, { id: 'claude-2', agentType: 'claude', instanceNum: 2 });
+    assert.deepStrictEqual({ ...parseInstanceId('codex-3') }, { id: 'codex-3', agentType: 'codex', instanceNum: 3 });
+    assert.strictEqual(parseInstanceId('claude-1'), null, 'slot 1 uses the base id for backward compatibility');
+    assert.strictEqual(parseInstanceId('unknown-2'), null);
+    assert.strictEqual(agentTypeOf('claude-2'), 'claude');
+    assert.strictEqual(agentSpec('codex-3').command, 'codex');
+    assert.strictEqual(formatInstanceId('claude', 1), 'claude');
+    assert.strictEqual(formatInstanceId('claude', 2), 'claude-2');
+
+    // Unique, collision-free tmux session names per instance.
+    const folder = path.basename(workspace);
+    assert.strictEqual(baseSessionNameForInstance('claude', 1, workspace), `tmux_${folder}`);
+    assert.strictEqual(baseSessionNameForInstance('claude', 2, workspace), `tmux_${folder}__2`);
+    assert.strictEqual(baseSessionName('claude-3', workspace), `tmux_${folder}__3`);
+    assert.strictEqual(baseSessionNameForInstance('codex', 2, workspace), `codex_${folder}__2`);
+
+    // Extra instances inherit detection rules, launch args and pane matching from their agentType.
+    assert.strictEqual(launchArgs('codex-2'), launchArgs('codex'));
+    assert.strictEqual(detectState('claude-2', detectionContext('thinking… (esc to interrupt)')).status, 'working');
+    assert.ok(paneLooksLikeAgent('claude-2', 'claude'));
+    assert.ok(!paneLooksLikeAgent('claude-2', 'codex'));
+
+    // Session-name and metadata matching for startup discovery.
+    const m1 = matchSessionToAgentType(`tmux_${folder}`, workspace);
+    assert.deepStrictEqual({ ...m1 }, { agentType: 'claude', instanceNum: 1, preferredId: 'claude' });
+    const m2 = matchSessionToAgentType(`tmux_${folder}__2`, workspace);
+    assert.deepStrictEqual({ ...m2 }, { agentType: 'claude', instanceNum: 2, preferredId: 'claude-2' });
+    const mManual = matchSessionToAgentType(`codex_${folder}-2`, workspace);
+    assert.deepStrictEqual({ ...mManual }, { agentType: 'codex', instanceNum: 2, preferredId: 'codex-2' });
+    const mMeta = matchSessionToAgentType('custom_named_claude', workspace, 'claude', 'claude-4');
+    assert.deepStrictEqual({ ...mMeta }, { agentType: 'claude', instanceNum: 4, preferredId: 'claude-4' });
+
+    // Startup discovery: detect 3 Claude + 2 Codex sessions already running in tmux,
+    // ignoring a session belonging to another workspace.
+    const multi = makeProvider();
+    sessionListOutput = [
+      `tmux_${folder}\t${workspace}\tclaude\tclaude\t`,
+      `tmux_${folder}__2\t${workspace}\tclaude\tclaude-2\t`,
+      `tmux_${folder}__3\t${workspace}\tclaude\tclaude-3\tClaude Auth`,
+      `codex_${folder}\t${workspace}\tcodex\tcodex\t`,
+      `codex_${folder}__2\t${workspace}\tcodex\tcodex-2\t`,
+      `tmux_${folder}__4\t/tmp/another-project\tclaude\tclaude-4\t`,
+    ].join('\n');
+    messages.length = 0;
+    await multi.pollPresence(true);
+    assert.ok(multi.hasInstance('claude') && multi.hasInstance('claude-2') && multi.hasInstance('claude-3'),
+      'all 3 Claude sessions are discovered at startup');
+    assert.ok(multi.hasInstance('codex') && multi.hasInstance('codex-2'),
+      'both Codex sessions are discovered at startup');
+    assert.ok(!multi.hasInstance('claude-4'), 'sessions from another workspace are never adopted');
+    assert.strictEqual(multi.agentState['claude-2'].present, true);
+    assert.strictEqual(multi.agentState['claude-3'].present, true);
+    assert.strictEqual(multi.agentState['codex-2'].present, true);
+
+    // Numbered labels, custom label persistence, marks, and tab ordering.
+    assert.strictEqual(multi.instanceLabel('claude'), 'Claude 1');
+    assert.strictEqual(multi.instanceLabel('claude-2'), 'Claude 2');
+    assert.strictEqual(multi.instanceLabel('claude-3'), 'Claude Auth', 'tmux @agentmux_label is preserved on discovery');
+    assert.strictEqual(multi.instanceLabel('codex'), 'Codex 1');
+    assert.strictEqual(multi.instanceLabel('codex-2'), 'Codex 2');
+    assert.strictEqual(multi.instanceMark('claude'), 'CC1');
+    assert.strictEqual(multi.instanceMark('claude-2'), 'CC2');
+    const order = multi.instanceIds();
+    assert.ok(order.indexOf('claude') < order.indexOf('claude-2') && order.indexOf('claude-2') < order.indexOf('claude-3'),
+      'same-CLI instances are grouped and sorted by instance number');
+    assert.ok(order.indexOf('claude-3') < order.indexOf('codex'),
+      'CLI groups remain in canonical roster order');
+
+    const agentsMsg = lastOfType('agents');
+    assert.ok(Array.isArray(agentsMsg.order) && agentsMsg.order.includes('claude-2') && agentsMsg.order.includes('codex-2'),
+      'agents message carries ordered multi-instance roster');
+    assert.strictEqual(agentsMsg.agents['claude-2'].session, `tmux_${folder}__2`);
+    assert.strictEqual(agentsMsg.agents['claude-3'].label, 'Claude Auth');
+
+    // Allocating a 4th Claude instance avoids colliding with existing 1..3.
+    const nextInst = await multi.allocateNewInstance('claude');
+    assert.strictEqual(nextInst.id, 'claude-4');
+    assert.strictEqual(nextInst.tmuxTarget, `tmux_${folder}__4-${require('crypto').createHash('sha256').update(fs.realpathSync.native(workspace)).digest('hex').slice(0, 8)}`,
+      'when another project owns <base>__4, the new instance disambiguates with the workspace path hash');
+    multi.removeExtraInstance('claude-4');
+
+    // Rename instance updates label and stamps @agentmux_label on its tmux session only.
+    calls.length = 0;
+    inputBoxAnswer = 'Claude Tests';
+    await multi.renameInstance('claude-2');
+    assert.strictEqual(multi.instanceLabel('claude-2'), 'Claude Tests');
+    assert.ok(calls.some((c) => c.args[0] === 'set-option' && c.args.includes(`tmux_${folder}__2`) && c.args.includes('@agentmux_label') && c.args.includes('Claude Tests')),
+      'rename stamps @agentmux_label on the exact instance session');
+    inputBoxAnswer = undefined;
+
+    // Handoff, Arbiter, IPC and scriptable API work with sibling instances.
+    assert.ok(multi.handoffCandidates('claude').includes('claude-2'),
+      'handoff can target a sibling instance of the same CLI');
+    assert.ok(multi.arbiterParticipants().includes('claude-2') && multi.arbiterParticipants().includes('codex-2'),
+      'arbiter includes all running instances');
+    const statusReport = multi.agentStatus({ agent: 'claude-2', quiet: true });
+    assert.strictEqual(statusReport['claude-2'].present, true);
+    assert.strictEqual(statusReport['claude-2'].agentType, 'claude');
+
+    let ipcOut = '';
+    const mockSock = { write: (s) => { ipcOut += s; } };
+    multi.handleIpcRequest({ action: 'list' }, mockSock);
+    const ipcList = JSON.parse(ipcOut.trim());
+    assert.ok(ipcList.agents.some((a) => a.id === 'claude-2' && a.agentType === 'claude' && a.session === `tmux_${folder}__2`),
+      'IPC list exposes each instance id, agentType, and tmux session');
+
+    // Independent kill: killing claude-2 destroys ONLY tmux_<folder>__2 and leaves siblings running.
+    calls.length = 0;
+    warningAnswer = 'Kill';
+    multi.activeAgent = 'claude-2';
+    // Remove claude-2 from mock tmux listing so post-kill discovery doesn't re-add it.
+    sessionListOutput = [
+      `tmux_${folder}\t${workspace}\tclaude\tclaude\t`,
+      `tmux_${folder}__3\t${workspace}\tclaude\tclaude-3\tClaude Auth`,
+      `codex_${folder}\t${workspace}\tcodex\tcodex\t`,
+      `codex_${folder}__2\t${workspace}\tcodex\tcodex-2\t`,
+    ].join('\n');
+    await multi.kill('claude-2');
+    const killCalls = calls.filter((c) => c.args[0] === 'kill-session');
+    assert.strictEqual(killCalls.length, 1, 'exactly one tmux kill-session is issued');
+    assert.strictEqual(killCalls[0].args.at(-1), `=tmux_${folder}__2`, 'only the targeted instance session is killed');
+    assert.ok(!multi.hasInstance('claude-2'), 'killed extra instance is removed from registry');
+    assert.strictEqual(multi.agentState.claude.present, true, 'sibling slot 1 stays alive');
+    assert.strictEqual(multi.agentState['claude-3'].present, true, 'sibling slot 3 stays alive');
+    assert.notStrictEqual(multi.activeAgent, 'claude-2', 'active tab switches away from the killed instance');
+
+    // killPick lists all running instances across the same CLI.
+    quickPickAnswer = undefined;
+    quickPickItems = null;
+    await multi.killPick();
+    assert.ok((quickPickItems || []).some((it) => it.session === `tmux_${folder}` && it.agent === 'claude'));
+    assert.ok((quickPickItems || []).some((it) => it.session === `tmux_${folder}__3` && it.agent === 'claude-3'));
+
+    // cleanupSessions recognizes running extra instances as live (not leftover).
+    quickPickItems = null;
+    await multi.cleanupSessions();
+    const claude3Item = (quickPickItems || []).find((it) => it.session === `tmux_${folder}__3`);
+    assert.ok(claude3Item && /running agent/.test(claude3Item.description),
+      'cleanupSessions recognizes live multi-instance sessions');
+
+    // Webview multi-instance plumbing checks.
+    assert.match(webviewSource, /function ensureInstanceUi/, 'webview dynamically creates tabs for extra instances');
+    assert.match(webviewSource, /function pruneExtraInstances/, 'webview removes tabs of killed extra instances');
+    assert.match(webviewSource, /type: 'killInstance'/, 'tabs can kill an individual instance');
+    assert.match(webviewSource, /type: 'renameInstance'/, 'tabs can rename an individual instance');
+    assert.match(source, /data-action="startNew"/, '+ menu launches a new instance instead of hiding running CLIs');
+
+    sessionListOutput = null;
+    warningAnswer = undefined;
+    quickPickItems = null;
+    multi.closeIpcServer();
+  }
+
+  // ---- image paste & drag-and-drop ------------------------------------------------
+  {
+    assert.strictEqual(formatTerminalPath('/tmp/shot.png'), '/tmp/shot.png');
+    assert.strictEqual(formatTerminalPath('/tmp/my shot.png'), "'/tmp/my shot.png'", 'paths with spaces are shell-quoted');
+    assert.strictEqual(uriToHostPath('file:///tmp/my%20shot.png'), '/tmp/my shot.png');
+    assert.strictEqual(uriToHostPath('https://example.com/a.png'), '', 'remote HTTP URLs are ignored');
+
+    const imgWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-img-'));
+    vscode.workspace.workspaceFolders[0].uri.fsPath = imgWorkspace;
+    const imgProvider = makeProvider();
+    imgProvider.ensureInstance('claude-2', 'claude', 2, 'tmux_claude_2');
+    imgProvider.agentState['claude-2'].present = true;
+    imgProvider.rememberSession('claude-2', fs.realpathSync.native(imgWorkspace), 'tmux_claude_2', true);
+    imgProvider.activeAgent = 'claude-2';
+
+    try {
+      // Valid PNG data URL -> saved inside gitignored .claude/agentmux/ and bracketed-pasted.
+      calls.length = 0;
+      messages.length = 0;
+      const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+      const res = await imgProvider.handlePasteImage({
+        agent: 'claude-2',
+        mime: 'image/png',
+        data: `data:image/png;base64,${pngBytes.toString('base64')}`,
+      });
+      assert.strictEqual(res.ok, true);
+      assert.ok(res.path.startsWith(path.join(imgWorkspace, '.claude', 'agentmux', 'paste-')) && res.path.endsWith('.png'));
+      assert.deepStrictEqual(fs.readFileSync(res.path), pngBytes, 'written image bytes match clipboard payload');
+      assert.strictEqual(fs.readFileSync(path.join(imgWorkspace, '.claude', 'agentmux', '.gitignore'), 'utf8'), '*\n');
+      assert.strictEqual(calls.filter((c) => c.args[0] === 'paste-buffer').length, 1, 'image path is delivered via bracketed paste');
+      assert.strictEqual(deliveredInput(), `${res.path} `, 'pasted path ends with a trailing space');
+      assert.strictEqual(lastOfType('imagePasted').agent, 'claude-2');
+
+      // Old paste-* files (>24h) are swept by sweepChannel(); fresh ones survive.
+      const staleImg = path.join(imgWorkspace, '.claude', 'agentmux', 'paste-1000-old.png');
+      fs.writeFileSync(staleImg, pngBytes);
+      const oldTime = new Date(Date.now() - 48 * 3600 * 1000);
+      fs.utimesSync(staleImg, oldTime, oldTime);
+      imgProvider.sweepChannel();
+      assert.strictEqual(fs.existsSync(staleImg), false, 'stale pasted images older than 24h are swept');
+      assert.strictEqual(fs.existsSync(res.path), true, 'fresh pasted images are preserved');
+
+      // Unsupported MIME and oversized images are refused cleanly.
+      const badMime = await imgProvider.handlePasteImage({ agent: 'claude-2', mime: 'application/octet-stream', data: 'AA==' });
+      assert.strictEqual(badMime.ok, false);
+      assert.strictEqual(badMime.reason, 'unsupported-image');
+
+      const huge = await imgProvider.handlePasteImage({ agent: 'claude-2', mime: 'image/png', data: 'A'.repeat(15 * 1024 * 1024) });
+      assert.strictEqual(huge.ok, false);
+      assert.strictEqual(huge.reason, 'image-too-large');
+
+      // Pair Mode lock prevents saving/attaching images to a locked agent.
+      imgProvider.writerAgent = 'claude';
+      const lockedImg = await imgProvider.handlePasteImage({ agent: 'claude-2', mime: 'image/png', data: pngBytes.toString('base64') });
+      assert.strictEqual(lockedImg.ok, false);
+      assert.strictEqual(lockedImg.reason, 'pair-locked');
+      imgProvider.writerAgent = null;
+
+      // Drag-and-drop file URIs (from File Explorer) bracketed-paste cleanly.
+      calls.length = 0;
+      const dropped = await imgProvider.handleDropUris({
+        agent: 'claude-2',
+        uris: ['file:///tmp/my%20capture.png', 'file:///tmp/plain.jpg', 'https://ignored.example/x.png'],
+      });
+      assert.strictEqual(dropped.ok, true);
+      assert.strictEqual(deliveredInput(), "'/tmp/my capture.png' /tmp/plain.jpg ");
+      assert.strictEqual(calls.filter((c) => c.args[0] === 'paste-buffer').length, 1);
+
+      // Webview image paste and drag-and-drop wiring checks.
+      assert.match(webviewSource, /type: 'pasteImage'/);
+      assert.match(webviewSource, /type: 'dropUris'/);
+      assert.match(webviewSource, /addEventListener\('drop'/);
+      assert.match(webviewSource, /extractClipboardImages/);
+    } finally {
+      imgProvider.closeIpcServer();
+      vscode.workspace.workspaceFolders[0].uri.fsPath = workspace;
+      fs.rmSync(imgWorkspace, { recursive: true, force: true });
+    }
   }
 
   console.log('All extension tests passed.');

@@ -58,7 +58,7 @@
   },
   "contributes": {
     "viewsContainers": {
-      "activitybar": [
+      "panel": [
         {
           "id": "claudeTmux",
           "title": "AgentMux",
@@ -214,6 +214,18 @@
         "category": "AgentMux"
       },
       {
+        "command": "claudeTmux.newInstance",
+        "title": "Start a new agent instance…",
+        "category": "AgentMux",
+        "icon": "$(add)"
+      },
+      {
+        "command": "claudeTmux.renameInstance",
+        "title": "Rename active agent instance…",
+        "category": "AgentMux",
+        "icon": "$(edit)"
+      },
+      {
         "command": "claudeTmux.mergeWorktree",
         "title": "Merge active agent Git worktree into current branch",
         "category": "AgentMux"
@@ -304,6 +316,12 @@
         {
           "command": "claudeTmux.jumpAgent",
           "when": "false"
+        },
+        {
+          "command": "claudeTmux.newInstance"
+        },
+        {
+          "command": "claudeTmux.renameInstance"
         },
         {
           "command": "claudeTmux.send"

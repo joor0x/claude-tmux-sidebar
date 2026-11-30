@@ -39,7 +39,8 @@
   const recallFilter = document.getElementById('recall-filter');
   const recallList = document.getElementById('recall-list');
   const preflightEl = document.getElementById('preflight');
-  const tabs = [...document.querySelectorAll('.agent-tab')];
+  const tabList = document.getElementById('tab-list');
+  const allTabs = () => [...(tabList || document).querySelectorAll('.agent-tab')];
   const cursorStyle = (app && app.dataset.cursor) || 'block';
   const FLAGS = {
     links: app?.dataset.links !== '0',
@@ -51,15 +52,22 @@
   try { AGENT_LIST = JSON.parse(app?.dataset.agents || '[]'); } catch { AGENT_LIST = []; }
   if (!AGENT_LIST.length) AGENT_LIST = [{ id: 'claude', label: 'Claude', canList: true, canResumeLatest: false }];
   const AGENT_IDS = AGENT_LIST.map((a) => a.id);
+  const BASE_AGENT_SET = new Set(AGENT_IDS);
+  let INSTANCE_IDS = [...AGENT_IDS];
   const AGENT_LABELS = {};
   const AGENT_META = {};
-  for (const a of AGENT_LIST) { AGENT_LABELS[a.id] = a.label; AGENT_META[a.id] = a; }
+  const BASE_AGENT_LABELS = {};
+  for (const a of AGENT_LIST) {
+    AGENT_LABELS[a.id] = a.label;
+    BASE_AGENT_LABELS[a.id] = a.label;
+    AGENT_META[a.id] = { ...a, agentType: a.id };
+  }
   const byAgent = (make) => {
     const out = {};
     for (const id of AGENT_IDS) out[id] = make(id);
     return out;
   };
-  // Element lookups resolved once: renderAgents runs on every roster update.
+  // Element lookups resolved once for base agents; extra instances register dynamically.
   const TAB_EL = byAgent((id) => document.getElementById(`tab-${id}`));
   const LAUNCH_BTN = byAgent((id) => [...launchMenu.querySelectorAll(`button[data-agent="${id}"]`)]);
   let activeAgent = AGENT_IDS.includes('claude') ? 'claude' : AGENT_IDS[0];
@@ -72,6 +80,59 @@
   const agentPresence = byAgent(() => ({ present: false, status: 'idle' }));
   const scrollState = byAgent(() => ({ top: 0, follow: true, historyMode: false, historyAvailable: 0, pendingHistory: false }));
   const frameCache = byAgent(() => ({ frame: null, meta: '', name: '', latencyMs: 0 }));
+
+  function inferBaseType(id, explicitType) {
+    if (explicitType && AGENT_META[explicitType]) return explicitType;
+    if (BASE_AGENT_SET.has(id)) return id;
+    const m = /^([a-z][a-z0-9_-]*)-\d+$/.exec(id || '');
+    if (m && BASE_AGENT_SET.has(m[1])) return m[1];
+    return id;
+  }
+
+  function ensureInstanceUi(id, info = null) {
+    if (!id) return null;
+    const baseType = inferBaseType(id, info?.agentType);
+    const baseMeta = AGENT_META[baseType] || { id: baseType, label: baseType, mark: baseType.slice(0, 2).toUpperCase(), modEnter: '' };
+    const label = info?.label || AGENT_LABELS[id] || baseMeta.label || id;
+    AGENT_LABELS[id] = label;
+    AGENT_META[id] = { ...baseMeta, ...(AGENT_META[id] || {}), id, agentType: baseType, label };
+    if (!agentPresence[id]) agentPresence[id] = { present: false, status: 'idle', agentType: baseType };
+    if (!scrollState[id]) scrollState[id] = { top: 0, follow: true, historyMode: false, historyAvailable: 0, pendingHistory: false };
+    if (!frameCache[id]) frameCache[id] = { frame: null, meta: '', name: '', latencyMs: 0 };
+    if (!TAB_EL[id] && tabList) {
+      const btn = document.createElement('button');
+      btn.id = `tab-${id}`;
+      btn.className = 'agent-tab hidden';
+      btn.setAttribute('role', 'tab');
+      btn.dataset.agent = id;
+      btn.setAttribute('aria-selected', 'false');
+      btn.setAttribute('aria-controls', 'screen');
+      const channels = info?.accentChannels || TAB_EL[baseType]?.style.getPropertyValue('--agent-accent') || '128, 128, 128';
+      btn.style.setProperty('--agent-accent', channels);
+      const mark = info?.mark || baseMeta.mark || id.slice(0, 2).toUpperCase();
+      btn.innerHTML = `<span class="agent-mark" aria-hidden="true">${esc(mark)}</span>`
+        + `<span class="agent-label">${esc(label)}</span>`
+        + '<span class="writer-mark" aria-hidden="true">◆</span>'
+        + '<span class="agent-state" aria-hidden="true"></span>'
+        + `<span class="tab-close" role="button" tabindex="-1" title="Kill session" aria-label="Kill ${esc(label)}">×</span>`;
+      tabList.appendChild(btn);
+      TAB_EL[id] = btn;
+    }
+    return TAB_EL[id];
+  }
+
+  function pruneExtraInstances(keepSet) {
+    for (const id of Object.keys(TAB_EL)) {
+      if (BASE_AGENT_SET.has(id) || keepSet.has(id)) continue;
+      TAB_EL[id]?.remove();
+      delete TAB_EL[id];
+      delete agentPresence[id];
+      delete scrollState[id];
+      delete frameCache[id];
+      delete AGENT_META[id];
+      delete AGENT_LABELS[id];
+    }
+  }
   let renderedLineCount = 0;
   // Programmatic scrolls are recognised by the position they wrote, not by a
   // consume-once flag: a user scroll coalesced with our write used to be
@@ -891,10 +952,96 @@
     if (!e.data || isInputLocked()) return;
     vscode.postMessage({ type: 'input', agent: activeAgent, data: e.data });
   });
+  const IMAGE_PASTE_MAX_BYTES = 10 * 1024 * 1024;
+  function sendImageBlob(file) {
+    if (!file || isInputLocked()) return;
+    if (file.size > IMAGE_PASTE_MAX_BYTES) {
+      setHintOverride('image too large (limit 10 MB) · not attached', 2500);
+      return;
+    }
+    const targetAgent = activeAgent;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') return;
+      vscode.postMessage({
+        type: 'pasteImage',
+        agent: targetAgent,
+        mime: file.type || 'image/png',
+        name: file.name || '',
+        data: reader.result,
+      });
+    };
+    reader.readAsDataURL(file);
+  }
+  function extractClipboardImages(dt) {
+    const images = [];
+    if (!dt) return images;
+    if (dt.items && dt.items.length) {
+      for (const item of dt.items) {
+        if (item.kind === 'file' && item.type && item.type.startsWith('image/')) {
+          const f = item.getAsFile();
+          if (f) images.push(f);
+        }
+      }
+    }
+    if (!images.length && dt.files && dt.files.length) {
+      for (const f of dt.files) {
+        if ((f.type && f.type.startsWith('image/')) || /\.(?:png|jpe?g|gif|webp|bmp|tiff?|svg)$/i.test(f.name || '')) {
+          images.push(f);
+        }
+      }
+    }
+    return images;
+  }
   screen.addEventListener('paste', (e) => {
     if (isInputLocked()) { e.preventDefault(); return; }
-    const text = (e.clipboardData || window.clipboardData).getData('text');
+    const dt = e.clipboardData || window.clipboardData;
+    const images = extractClipboardImages(dt);
+    if (images.length) {
+      e.preventDefault();
+      for (const img of images.slice(0, 6)) sendImageBlob(img);
+      return;
+    }
+    const text = dt && dt.getData('text');
     if (text) { e.preventDefault(); vscode.postMessage({ type: 'paste', agent: activeAgent, data: text }); }
+  });
+  // Drag-and-drop images or workspace files into the terminal mirror.
+  let dragDepth = 0;
+  wrap.addEventListener('dragenter', (e) => {
+    if (isInputLocked()) return;
+    e.preventDefault();
+    dragDepth++;
+    wrap.classList.add('drop-active');
+  });
+  wrap.addEventListener('dragover', (e) => {
+    if (isInputLocked()) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  });
+  wrap.addEventListener('dragleave', () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) wrap.classList.remove('drop-active');
+  });
+  wrap.addEventListener('drop', (e) => {
+    dragDepth = 0;
+    wrap.classList.remove('drop-active');
+    if (isInputLocked()) return;
+    const dt = e.dataTransfer;
+    if (!dt) return;
+    e.preventDefault();
+    screen.focus({ preventScroll: true });
+    // VS Code / VSCodium File Explorer drags provide text/uri-list (file:// or vscode-remote://).
+    const uriList = dt.getData('text/uri-list') || dt.getData('application/vnd.code.uri-list') || '';
+    const uris = uriList.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+    if (uris.length) {
+      vscode.postMessage({ type: 'dropUris', agent: activeAgent, uris });
+      return;
+    }
+    // OS / browser file drags carry File blobs directly.
+    const images = extractClipboardImages(dt);
+    if (images.length) {
+      for (const img of images.slice(0, 6)) sendImageBlob(img);
+    }
   });
   screen.addEventListener('mousedown', () => screen.focus());
   wrap.addEventListener('mousedown', (e) => {
@@ -906,20 +1053,22 @@
   btnResume.addEventListener('click', () => vscode.postMessage({ type: 'attach', agent: activeAgent }));
 
   function setActiveAgent(agent) {
+    ensureInstanceUi(agent);
     if (!scrollState[agent]) return;
     const changed = agent !== activeAgent;
-    if (changed) saveScroll();
+    if (changed && scrollState[activeAgent]) saveScroll();
     activeAgent = agent;
-    tabs.forEach((tab) => {
+    for (const tab of allTabs()) {
       const selected = tab.dataset.agent === agent;
       tab.classList.toggle('active', selected);
       if (selected) {
         tab.classList.remove('attention-done', 'attention-needs-input');
         if (agentPresence[agent]) agentPresence[agent].attention = null;
+        tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       }
       tab.setAttribute('aria-selected', selected ? 'true' : 'false');
       tab.tabIndex = selected ? 0 : -1;
-    });
+    }
     screen.setAttribute('aria-label', `${cap(agent)} tmux terminal mirror`);
     screen.setAttribute('aria-labelledby', `tab-${agent}`);
     // One variable, the chrome follows: the cursor and the footer chips read
@@ -951,25 +1100,40 @@
     applyPairLock();
   }
 
-  tabs.forEach((tab) => {
-    tab.addEventListener('click', (e) => {
-      const agent = tab.dataset.agent;
-      if (e.detail > 0 && agent !== activeAgent) setActiveAgent(agent);
-      vscode.postMessage({ type: 'switchAgent', agent });
-      // Pointer users expect to type immediately. Keyboard-triggered clicks keep
-      // focus on the tab so the ARIA tablist arrow navigation remains intact.
-      if (e.detail > 0) screen.focus({ preventScroll: true });
-    });
-    tab.addEventListener('keydown', (e) => {
-      if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+  tabList.addEventListener('click', (e) => {
+    const closeBtn = e.target.closest('.tab-close');
+    const tab = e.target.closest('.agent-tab');
+    if (!tab) return;
+    const agent = tab.dataset.agent;
+    if (closeBtn) {
+      e.stopPropagation();
       e.preventDefault();
-      const visibleTabs = tabs.filter((item) => !item.classList.contains('hidden'));
-      if (visibleTabs.length < 2) return;
-      const index = visibleTabs.indexOf(tab);
-      const agent = visibleTabs[(index + (e.key === 'ArrowRight' ? 1 : -1) + visibleTabs.length) % visibleTabs.length].dataset.agent;
-      vscode.postMessage({ type: 'switchAgent', agent });
-      document.getElementById(`tab-${agent}`).focus();
-    });
+      vscode.postMessage({ type: 'killInstance', agent });
+      return;
+    }
+    if (e.detail > 0 && agent !== activeAgent) setActiveAgent(agent);
+    vscode.postMessage({ type: 'switchAgent', agent });
+    // Pointer users expect to type immediately. Keyboard-triggered clicks keep
+    // focus on the tab so the ARIA tablist arrow navigation remains intact.
+    if (e.detail > 0) screen.focus({ preventScroll: true });
+  });
+  tabList.addEventListener('dblclick', (e) => {
+    if (e.target.closest('.tab-close')) return;
+    const tab = e.target.closest('.agent-tab');
+    if (!tab) return;
+    e.preventDefault();
+    vscode.postMessage({ type: 'renameInstance', agent: tab.dataset.agent });
+  });
+  tabList.addEventListener('keydown', (e) => {
+    const tab = e.target.closest('.agent-tab');
+    if (!tab || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    e.preventDefault();
+    const visibleTabs = allTabs().filter((item) => !item.classList.contains('hidden'));
+    if (visibleTabs.length < 2) return;
+    const index = visibleTabs.indexOf(tab);
+    const agent = visibleTabs[(index + (e.key === 'ArrowRight' ? 1 : -1) + visibleTabs.length) % visibleTabs.length].dataset.agent;
+    vscode.postMessage({ type: 'switchAgent', agent });
+    TAB_EL[agent]?.focus();
   });
 
   function setLaunchMenu(open, focusMenu = false) {
@@ -984,7 +1148,11 @@
     setLaunchMenu(false);
     // Agent entries carry a data-agent; the free-mode entries do not and simply
     // hand the action across on its own.
-    vscode.postMessage({ type: button.dataset.action, agent: button.dataset.agent });
+    vscode.postMessage({
+      type: button.dataset.action,
+      agent: button.dataset.agent,
+      createNew: button.dataset.createNew === '1',
+    });
   });
   document.addEventListener('click', (e) => {
     if (!launchMenu.contains(e.target) && e.target !== tabAdd) setLaunchMenu(false);
@@ -1030,8 +1198,8 @@
     screen.setAttribute('aria-readonly', locked ? 'true' : 'false');
     btnUnlock.classList.toggle('hidden', !writerAgent);
     if (Date.now() < hintOverrideUntil) return;
-    const inHistory = scrollState[activeAgent].historyMode;
-    const multi = tabs.filter((t) => !t.classList.contains('hidden')).length > 1;
+    const inHistory = scrollState[activeAgent]?.historyMode;
+    const multi = allTabs().filter((t) => !t.classList.contains('hidden')).length > 1;
     const base = multi ? 'click to type · Alt+1…9 tabs' : 'click to type';
     const hint = transactionLocked
       ? 'handoff in progress'
@@ -1080,19 +1248,53 @@
     handoffPhase = message.handoffPhase || null;
     arbiterPhase = message.arbiterPhase || null;
     btnFindings.classList.toggle('hidden', !message.handBack);
+    const order = Array.isArray(message.order) && message.order.length ? message.order : AGENT_IDS;
+    INSTANCE_IDS = order.slice();
+    const keepSet = new Set(order);
+    pruneExtraInstances(keepSet);
+    // Ensure DOM tabs and per-instance state exist in exact roster order.
+    for (let i = 0; i < order.length; i++) {
+      const id = order[i];
+      const info = message.agents?.[id] || null;
+      const tab = ensureInstanceUi(id, info);
+      if (tab && tabList && tabList.children[i] !== tab) {
+        tabList.insertBefore(tab, tabList.children[i] || null);
+      }
+    }
     // An arbiter round needs at least two running agents, not two specific ones.
-    const runningCount = AGENT_IDS.filter((agent) => message.agents?.[agent]?.present).length;
+    const runningCount = order.filter((agent) => message.agents?.[agent]?.present).length;
     const canArbitrate = runningCount >= 2;
     btnArbiter.classList.toggle('hidden', !canArbitrate);
     btnArbiter.disabled = !canArbitrate || !!handoffPhase || !!arbiterPhase;
-    for (const agent of AGENT_IDS) {
-      Object.assign(agentPresence[agent], message.agents?.[agent] || { present: false, status: 'idle' });
+    const countByType = {};
+    for (const agent of order) {
+      const info = message.agents?.[agent] || { present: false, status: 'idle' };
+      Object.assign(agentPresence[agent], info);
       const tab = TAB_EL[agent];
+      if (!tab) continue;
       const present = !!agentPresence[agent].present;
       const status = agentPresence[agent].status || 'idle';
       const attention = agentPresence[agent].attention || null;
+      const baseType = inferBaseType(agent, info.agentType);
+      if (present) countByType[baseType] = (countByType[baseType] || 0) + 1;
+      if (info.label) {
+        AGENT_LABELS[agent] = info.label;
+        if (AGENT_META[agent]) AGENT_META[agent].label = info.label;
+        const labelEl = tab.querySelector('.agent-label');
+        if (labelEl && labelEl.textContent !== info.label) labelEl.textContent = info.label;
+        const closeEl = tab.querySelector('.tab-close');
+        if (closeEl) closeEl.setAttribute('aria-label', `Kill ${info.label}`);
+      }
+      if (info.mark) {
+        const markEl = tab.querySelector('.agent-mark');
+        if (markEl && markEl.textContent !== info.mark) markEl.textContent = info.mark;
+      }
+      if (info.accentChannels && tab.style.getPropertyValue('--agent-accent') !== info.accentChannels) {
+        tab.style.setProperty('--agent-accent', info.accentChannels);
+      }
       if (!present && frameCache[agent].frame != null) frameCache[agent] = { frame: null, meta: '', name: '', latencyMs: 0 };
       tab.classList.toggle('hidden', !present);
+      tab.classList.toggle('active', agent === activeAgent);
       tab.classList.toggle('writer', writerAgent === agent);
       for (const name of ['working', 'done', 'needs-input', 'idle']) tab.classList.toggle(`state-${name}`, status === name);
       tab.classList.toggle('attention-done', attention === 'done');
@@ -1105,22 +1307,37 @@
       // hover the amber tab and read what it wants without switching to it.
       const paneTitle = agentPresence[agent].title || '';
       const peek = attention === 'needs-input' && agentPresence[agent].peek ? `\n\n${agentPresence[agent].peek}` : '';
-      const title = (paneTitle ? `${label}\n${paneTitle}` : label) + peek;
+      const sessionHint = info.session ? `\ntmux: ${info.session}` : '';
+      const title = (paneTitle ? `${label}\n${paneTitle}` : label) + sessionHint + peek;
       if (tab.title !== title) tab.title = title;
       if (tab.getAttribute('aria-label') !== label) tab.setAttribute('aria-label', label);
-      for (const button of LAUNCH_BTN[agent]) button.classList.toggle('hidden', present);
     }
-    const presentAgents = AGENT_IDS.filter((agent) => agentPresence[agent].present);
+    // Launch menu entries stay visible even when an instance is already running
+    // so the user can spawn N simultaneous instances of any configured CLI.
+    for (const type of AGENT_IDS) {
+      const count = countByType[type] || 0;
+      const baseLabel = BASE_AGENT_LABELS[type] || type;
+      for (const button of LAUNCH_BTN[type] || []) {
+        button.classList.remove('hidden');
+        const labelSpan = button.querySelector('.launch-item-label');
+        const countSpan = button.querySelector('.launch-count');
+        if (button.dataset.kind === 'start') {
+          if (labelSpan) labelSpan.textContent = `${count > 0 ? 'New' : 'Start'} ${baseLabel}`;
+          if (countSpan) {
+            countSpan.textContent = count > 0 ? String(count) : '';
+            countSpan.classList.toggle('hidden', count === 0);
+          }
+        } else if (button.dataset.kind === 'resume') {
+          if (labelSpan) labelSpan.textContent = count > 0 ? `Resume ${baseLabel} (new)…` : `Resume ${baseLabel}…`;
+        }
+      }
+    }
+    const presentAgents = order.filter((agent) => agentPresence[agent]?.present);
     const hasWorkspace = message.hasWorkspace !== false;
-    // Free-mode agents have nothing to launch, so they never keep the launch
-    // The menu now holds the free-mode entries too, so the button stays as
-    // long as there is a workspace: it used to vanish the moment every startable
-    // agent was running, taking the only in-UI route to "mirror a tmux session"
-    // with it — exactly when a full side bar makes you want another tab.
     tabAdd.classList.toggle('hidden', !hasWorkspace);
     for (const button of launcherActions.querySelectorAll('button')) button.disabled = !hasWorkspace;
     for (const button of launchMenu.querySelectorAll('button')) button.disabled = !hasWorkspace;
-    btnPair.disabled = !agentPresence[activeAgent].present || !!handoffPhase;
+    btnPair.disabled = !agentPresence[activeAgent]?.present || !!handoffPhase;
     applyPairLock();
     if (!hasWorkspace) {
       clearScreen();
@@ -1152,8 +1369,8 @@
       launcherActions.classList.add('hidden');
       btnStart.parentElement.classList.remove('hidden');
     }
-    const activeStatus = agentPresence[activeAgent].status || 'idle';
-    if (agentPresence[activeAgent].present) setStatus('', activeStatus, STATE_LABELS[activeStatus] || activeStatus);
+    const activeStatus = agentPresence[activeAgent]?.status || 'idle';
+    if (agentPresence[activeAgent]?.present) setStatus('', activeStatus, STATE_LABELS[activeStatus] || activeStatus);
   }
 
   // The peer is only a real choice when more than one other agent exists;
@@ -1375,7 +1592,7 @@
     // Alt+1..9 jumps to the Nth visible tab — the browser convention, and a
     // chord no agent TUI reads. Intercepted here so it never reaches tmux.
     if (isAltDigit(e) && !inField) {
-      const visibleTabs = tabs.filter((tab) => !tab.classList.contains('hidden'));
+      const visibleTabs = allTabs().filter((tab) => !tab.classList.contains('hidden'));
       const target = visibleTabs[Number(e.code.slice(5)) - 1];
       if (target) {
         e.preventDefault();
@@ -1477,6 +1694,7 @@
   window.addEventListener('message', (event) => {
     const m = event.data;
     if (m.type === 'activeAgent') {
+      ensureInstanceUi(m.agent, { label: m.label, agentType: m.agentType });
       frameCache[m.agent] = {
         frame: m.cachedFrame ?? null, meta: m.cachedMeta || '', name: m.cachedName || '', latencyMs: 0,
       };
@@ -1593,11 +1811,19 @@
       applyPairLock();
     } else if (m.type === 'inputSuspended') {
       setHintOverride(m.reason === 'handoff' ? 'handoff in progress' : 'session operation in progress', 1200);
+    } else if (m.type === 'imagePasted') {
+      if (m.agent === activeAgent) setHintOverride(`attached ${m.name || 'image'}`, 2200);
     } else if (m.type === 'inputError') {
       if (m.reason === 'workspace') {
         setHintOverride('workspace changed · unsent text discarded', 2500);
       } else if (m.reason === 'too-large') {
         setHintOverride('paste too large (limit 100 KB) · not sent', 2500);
+      } else if (m.reason === 'image-too-large') {
+        setHintOverride('image too large (limit 10 MB) · not attached', 2500);
+      } else if (m.reason === 'unsupported-image') {
+        setHintOverride('unsupported image format · not attached', 2500);
+      } else if (m.reason === 'image-write') {
+        setHintOverride('could not save pasted image', 2500);
       } else {
         const why = m.reason ? ` (${m.reason})` : '';
         setHintOverride(m.pendingBytes
@@ -1766,7 +1992,7 @@
           + `<button class="primary" data-winner="${esc(agent)}">Use ${esc(cap(agent))}'s answer</button></details>`
         : `<div class="sess-empty">${esc(cap(agent))} returned no marked answer.</div>`;
       const answered = m.answers || {};
-      const roster = (m.participants && m.participants.length) ? m.participants : AGENT_IDS;
+      const roster = (m.participants && m.participants.length) ? m.participants : INSTANCE_IDS;
       arbiterBody.innerHTML = roster.map((agent) => side(agent, answered[agent])).join('');
       arbiterSend.classList.add('hidden');
       arbiterCancel.disabled = false;

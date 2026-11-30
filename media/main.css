@@ -53,11 +53,21 @@ html, body {
   background: var(--vscode-sideBar-background, var(--vscode-editor-background));
   border-bottom: 1px solid var(--vscode-panel-border, var(--border-sub));
 }
+.tab-list {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tab-list::-webkit-scrollbar { display: none; }
 .agent-tab {
   flex: 1 1 0;
-  /* Three or more tabs must still fit a narrow side bar: let them shrink and
-     ellipsize the label rather than overflowing the tab strip. */
-  min-width: 0;
+  /* Many simultaneous instances still stay usable in a narrow side bar:
+     shrink down to the compact mark and scroll horizontally beyond that. */
+  min-width: 42px;
   overflow: hidden;
   padding: 5px 8px 6px;
   border: 0;
@@ -75,9 +85,25 @@ html, body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   container-type: inline-size;
 }
+.tab-close {
+  display: none;
+  flex: 0 0 auto;
+  margin-left: 2px;
+  padding: 0 3px;
+  border-radius: 3px;
+  font-size: 12px;
+  line-height: 1;
+  opacity: .55;
+  color: inherit;
+  cursor: pointer;
+}
+.agent-tab:hover .tab-close,
+.agent-tab.active:hover .tab-close,
+.agent-tab:focus-within .tab-close { display: inline-flex; align-items: center; }
+.tab-close:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground, var(--surface-2)); color: var(--vscode-errorForeground, #f48771); }
 .agent-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* Stands in for the label once the tab is too narrow to show one. */
 .agent-mark {
@@ -86,6 +112,9 @@ html, body {
   font-size: 10.5px;
   letter-spacing: .04em;
   color: rgb(var(--agent-accent, 128,128,128));
+}
+@container (max-width: 84px) {
+  .tab-close { display: none !important; }
 }
 @container (max-width: 78px) {
   .agent-label { display: none; }
@@ -202,8 +231,29 @@ html, body {
   background: var(--vscode-menu-background, var(--surface-solid));
   box-shadow: 0 8px 24px rgba(0,0,0,.3);
 }
-.launch-menu button { text-align: left; padding: 6px 8px; border: 0; border-radius: 4px; background: transparent; white-space: nowrap; }
+.launch-menu button {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  white-space: nowrap;
+}
 .launch-menu button:hover { background: var(--vscode-menu-selectionBackground, var(--surface-2)); }
+.launch-item-label { flex: 1 1 auto; }
+.launch-count {
+  flex: 0 0 auto;
+  margin-left: 8px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--vscode-descriptionForeground, #999);
+  background: var(--surface-2);
+}
 /* Agents above, the free-mode entries below: two different kinds of "add". */
 .launch-sep {
   height: 1px;
@@ -237,6 +287,27 @@ html, body {
    pointer is over the pane or a scroll is in flight (.scrolling, set by the
    script), so a static screen shows no stray track. */
 #screen-wrap:not(:hover):not(.scrolling) { scrollbar-color: transparent transparent; }
+#screen-wrap.drop-active {
+  outline: 2px dashed rgba(var(--agent-accent, 77, 170, 252), .85);
+  outline-offset: -4px;
+}
+#screen-wrap.drop-active::after {
+  content: 'Drop image or file to attach';
+  position: sticky;
+  bottom: 10px;
+  left: 50%;
+  display: inline-block;
+  margin: 0 auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-family: var(--vscode-font-family);
+  font-size: 11px;
+  color: var(--vscode-foreground, #ddd);
+  background: var(--vscode-editorWidget-background, var(--surface-solid));
+  border: 1px solid rgba(var(--agent-accent, 77, 170, 252), .7);
+  pointer-events: none;
+  z-index: 25;
+}
 
 #terminal {
   position: relative;

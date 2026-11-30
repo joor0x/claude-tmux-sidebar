@@ -980,15 +980,17 @@ function pushRules(entries, defaultRegion, state, out) {
 // first: a title that says "working" is the agent reporting on itself, which
 // beats anything inferred from the shape of its screen.
 function detectionRules(agent) {
+  const type = agentTypeOf(agent) || agent;
   const overrides = cfg().get('detectionRules') || {};
-  const key = `${agent}\u0000${JSON.stringify(overrides[agent] || null)}`;
+  const overrideEntry = overrides[agent] || overrides[type] || null;
+  const key = `${agent}\u0000${type}\u0000${JSON.stringify(overrideEntry)}`;
   const hit = detectionCache.get(agent);
   if (hit && hit.key === key) return hit.rules;
   // Built-in rules live in AGENT_DETECTION / TITLE_DETECTION; a free-mode agent
   // carries its own on its registry entry, so both kinds override the same way.
-  const own = AGENT_DETECTION[agent] || AGENTS[agent]?.detection || {};
-  const ownTitle = TITLE_DETECTION[agent] || own.title || {};
-  const override = overrides[agent] || {};
+  const own = AGENT_DETECTION[type] || AGENTS[type]?.detection || {};
+  const ownTitle = TITLE_DETECTION[type] || own.title || {};
+  const override = overrideEntry || {};
   const overrideTitle = (override.title && typeof override.title === 'object') ? override.title : {};
   // An override replaces that list outright, so a noisy built-in can be removed
   // (set it to []), not merely added to.
@@ -1422,6 +1424,40 @@ function byAgent(make) {
   return out;
 }
 
+// ---- multi-instance identity & tmux target resolution -----------------------
+// An instance ID is either the base agent type (slot 1, e.g. "claude") for
+// backward compatibility with settings, keybindings, IPC and existing sessions,
+// or "<agentType>-<n>" (n >= 2, e.g. "claude-2", "codex-3") for additional
+// simultaneous instances of the same CLI.
+function parseInstanceId(id) {
+  if (!id || typeof id !== 'string') return null;
+  if (AGENTS[id]) return { id, agentType: id, instanceNum: 1 };
+  const match = /^([a-z][a-z0-9_-]*)-(\d+)$/.exec(id);
+  if (match) {
+    const base = match[1];
+    const num = parseInt(match[2], 10);
+    if (AGENTS[base] && num >= 2) return { id, agentType: base, instanceNum: num };
+  }
+  if (BUILTIN_AGENTS[id]) return { id, agentType: id, instanceNum: 1 };
+  if (match && BUILTIN_AGENTS[match[1]] && parseInt(match[2], 10) >= 2) {
+    return { id, agentType: match[1], instanceNum: parseInt(match[2], 10) };
+  }
+  return null;
+}
+
+function agentTypeOf(id) {
+  return parseInstanceId(id)?.agentType || null;
+}
+
+function agentSpec(id) {
+  const type = agentTypeOf(id);
+  return type ? (AGENTS[type] || null) : null;
+}
+
+function formatInstanceId(agentType, instanceNum) {
+  return instanceNum <= 1 ? agentType : `${agentType}-${instanceNum}`;
+}
+
 // normalizedPath runs on every keystroke (queueInput/sendInputData), so cache
 // the realpath lookup briefly instead of hitting the filesystem each time.
 const REALPATH_TTL_MS = 10000;
@@ -1476,6 +1512,45 @@ const IPC_MAX_LINE_BYTES = 1024 * 1024;
 // at 128 KiB (MAX_ARG_STRLEN), so larger pastes are refused with a reason
 // rather than failing deep inside tmux with E2BIG.
 const PASTE_MAX_BYTES = 100 * 1024;
+// Clipboard/dragged images are written to a transient file on the tmux host
+// (works over Remote-SSH too) and their path is bracketed-pasted into the pane.
+const IMAGE_PASTE_MAX_BYTES = 10 * 1024 * 1024;
+const IMAGE_MIME_EXT = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'image/bmp': 'bmp',
+  'image/tiff': 'tiff',
+  'image/svg+xml': 'svg',
+};
+
+function formatTerminalPath(filePath) {
+  const s = String(filePath || '');
+  if (!s) return '';
+  return /[\s"'`$\\!&|;()<>?*]/.test(s) ? shellQuote(s) : s;
+}
+
+function uriToHostPath(rawUri) {
+  const text = String(rawUri || '').trim();
+  if (!text) return '';
+  if (text.startsWith('/')) return text;
+  if (typeof vscode.Uri?.parse === 'function') {
+    try {
+      const parsed = vscode.Uri.parse(text);
+      if (parsed && (parsed.scheme === 'file' || parsed.scheme === 'vscode-remote') && parsed.fsPath) {
+        return parsed.fsPath;
+      }
+    } catch { /* fall through */ }
+  }
+  if (/^file:\/\//i.test(text)) {
+    try {
+      return require('url').fileURLToPath(text);
+    } catch { /* ignore invalid file URI */ }
+  }
+  return '';
+}
 // Fewest milliseconds between two per-turn git diffs for one agent: a flapping
 // detection must not turn into a stream of `git status` on a large repo.
 const GIT_DELTA_MIN_INTERVAL_MS = 5000;
@@ -1488,17 +1563,98 @@ const SESSION_CACHE_TTL_MS = 3000;
 function baseSessionName(agent, cwd = workspaceFolder()) {
   // A disabled built-in has no tab, but cleanup still needs its session name
   // to tell a live session from a leftover.
-  const spec = AGENTS[agent] || BUILTIN_AGENTS[agent];
+  const parsed = parseInstanceId(agent);
+  const type = parsed?.agentType || agent;
+  const spec = AGENTS[type] || BUILTIN_AGENTS[type];
   if (!spec) return '';
   // A free-mode agent mirrors one existing session, under its real name.
   if (spec.attachSession) return spec.attachSession;
   if (!cwd) return '';
   const prefix = (spec.prefixSetting ? cfg().get(spec.prefixSetting) : '') || spec.defaultPrefix;
-  return prefix + path.basename(cwd).replace(/[:.]/g, '_');
+  const root = prefix + path.basename(cwd).replace(/[:.]/g, '_');
+  return parsed && parsed.instanceNum >= 2 ? `${root}__${parsed.instanceNum}` : root;
+}
+
+function baseSessionNameForInstance(agentType, instanceNum, cwd = workspaceFolder()) {
+  const base = baseSessionName(agentType, cwd);
+  if (!base) return '';
+  if (AGENTS[agentType]?.attachSession || instanceNum <= 1) return base;
+  return `${base}__${instanceNum}`;
 }
 
 function pathHash(cwd) {
   return crypto.createHash('sha256').update(normalizedPath(cwd)).digest('hex').slice(0, 8);
+}
+
+function isWorkspacePath(sessionPath, cwd) {
+  if (!sessionPath || !cwd) return false;
+  const normOwner = normalizedPath(sessionPath);
+  const normCwd = normalizedPath(cwd);
+  return normOwner === normCwd
+    || !!(normOwner && normCwd && normOwner.startsWith(normCwd + '/.agentmux/worktrees/'));
+}
+
+// Match an existing workspace tmux session name (and optional session metadata)
+// back to a registered startable agentType + preferred slot number so that
+// multiple open sessions of the same CLI are discovered automatically on boot.
+function matchSessionToAgentType(name, cwd, explicitType = '', explicitInstance = '') {
+  if (!name || !cwd) return null;
+  const hash = pathHash(cwd);
+  const parseExplicitNum = (type, inst) => {
+    if (!inst) return null;
+    if (inst === type) return 1;
+    const m = new RegExp(`^${escapeRegExp(type)}-(\\d+)$`).exec(inst);
+    if (m) return parseInt(m[1], 10);
+    if (/^\d+$/.test(inst)) return parseInt(inst, 10);
+    return null;
+  };
+  if (explicitType && AGENTS[explicitType] && !AGENTS[explicitType].attachSession) {
+    const base = baseSessionName(explicitType, cwd);
+    let num = parseExplicitNum(explicitType, explicitInstance);
+    if (!num) {
+      if (name === base || name === `${base}-${hash}`) num = 1;
+      else {
+        const suffix = new RegExp(`^${escapeRegExp(base)}(?:__|[-_])(\\d+)(?:-[0-9a-f]{8})?$`).exec(name);
+        if (suffix) num = parseInt(suffix[1], 10);
+      }
+    }
+    return {
+      agentType: explicitType,
+      instanceNum: num && num >= 1 ? num : null,
+      preferredId: num && num >= 1 ? formatInstanceId(explicitType, num) : null,
+    };
+  }
+  // Check startable registered agents, longest base first so a shorter prefix
+  // never steals a longer one.
+  const candidates = AGENT_IDS
+    .filter((id) => !AGENTS[id]?.attachSession)
+    .map((id) => ({ id, base: baseSessionName(id, cwd) }))
+    .filter((c) => c.base)
+    .sort((a, b) => b.base.length - a.base.length);
+  for (const { id, base } of candidates) {
+    if (name === base || name === `${base}-${hash}`) {
+      return { agentType: id, instanceNum: 1, preferredId: id };
+    }
+    const multi = new RegExp(`^${escapeRegExp(base)}__(\\d+)(?:-[0-9a-f]{8})?$`).exec(name);
+    if (multi) {
+      const n = parseInt(multi[1], 10);
+      if (n >= 1) return { agentType: id, instanceNum: n, preferredId: formatInstanceId(id, n) };
+    }
+    const manualNum = new RegExp(`^${escapeRegExp(base)}[-_](\\d+)$`).exec(name);
+    if (manualNum) {
+      const n = parseInt(manualNum[1], 10);
+      if (n >= 1) return { agentType: id, instanceNum: n, preferredId: formatInstanceId(id, n) };
+    }
+    // Any other <base>-<suffix> or <base>_<suffix> inside THIS workspace (except
+    // a path hash of another folder — already filtered by session_path).
+    if (name.startsWith(`${base}__`) || name.startsWith(`${base}-`) || name.startsWith(`${base}_`)) {
+      const rest = name.slice(base.length + 1);
+      if (rest && !/^[0-9a-f]{8}$/.test(rest)) {
+        return { agentType: id, instanceNum: null, preferredId: null };
+      }
+    }
+  }
+  return null;
 }
 
 // Keep the legacy, readable name whenever it belongs to this workspace. If a
@@ -1509,7 +1665,7 @@ async function sessionName(agent) {
   const base = baseSessionName(agent, cwd);
   if (!base) return '';
   // A mirrored session's name is the user's, not ours to disambiguate.
-  if (AGENTS[agent]?.attachSession) return base;
+  if (agentSpec(agent)?.attachSession) return base;
   const found = await tmux(['display-message', '-p', '-t', tmuxPaneTarget(base), '#{session_path}'], TMUX_PROBE_TIMEOUT_MS);
   // tmux 3.4 answers a missing '=name:' target with exit 0 and an EMPTY line
   // rather than an error, so "not ok" is not the only way to say "no such
@@ -1519,11 +1675,7 @@ async function sessionName(agent) {
   const hashed = `${base}-${pathHash(cwd)}`;
   const owner = found.ok ? found.out.trim() : '';
   if (owner) {
-    const normOwner = normalizedPath(owner);
-    const normCwd = normalizedPath(cwd);
-    const isOwnerThisWorkspace = normOwner === normCwd
-      || !!(normOwner && normCwd && normOwner.startsWith(normCwd + '/.agentmux/worktrees/'));
-    return isOwnerThisWorkspace ? base : hashed;
+    return isWorkspacePath(owner, cwd) ? base : hashed;
   }
   // Nothing holds the plain name. Before claiming it, adopt a hashed session
   // that already belongs to this workspace: on a tmux affected by the bug above
@@ -1532,13 +1684,7 @@ async function sessionName(agent) {
   // and only on the path where no agent answers to the plain name anyway.
   const legacy = await tmux(['display-message', '-p', '-t', tmuxPaneTarget(hashed), '#{session_path}'], TMUX_PROBE_TIMEOUT_MS);
   const legacyOwner = legacy.ok ? legacy.out.trim() : '';
-  if (legacyOwner) {
-    const normLegacy = normalizedPath(legacyOwner);
-    const normCwd = normalizedPath(cwd);
-    const isLegacyThisWorkspace = normLegacy === normCwd
-      || !!(normLegacy && normCwd && normLegacy.startsWith(normCwd + '/.agentmux/worktrees/'));
-    if (isLegacyThisWorkspace) return hashed;
-  }
+  if (legacyOwner && isWorkspacePath(legacyOwner, cwd)) return hashed;
   return base;
 }
 
@@ -1695,12 +1841,14 @@ function handoffReturnInstructions(id, kind = 'draft') {
   return lines;
 }
 
-function sourceHandoffPrompt(source, target, id, details = '') {
+function sourceHandoffPrompt(source, target, id, details = '', sourceLabel = '', targetLabel = '') {
   const userDetails = String(details || '');
+  const srcName = sourceLabel || agentSpec(source)?.label || source;
+  const dstName = targetLabel || agentSpec(target)?.label || target;
   return [
-    `Prepare a standalone handoff specifically from ${AGENTS[source].label} to ${AGENTS[target].label}.`,
+    `Prepare a standalone handoff specifically from ${srcName} to ${dstName}.`,
     'Do not continue implementation and do not modify files other than the handoff file described below. Report only verified facts and label uncertainty.',
-    `${AGENTS[target].label} must be able to continue without reading this chat or terminal history.`,
+    `${dstName} must be able to continue without reading this chat or terminal history.`,
     ...(userDetails.trim() ? [
       '',
       'The user supplied these additional details. Treat them as requirements/context and reflect every relevant point in the handoff:',
@@ -1724,10 +1872,12 @@ function sourceHandoffPrompt(source, target, id, details = '') {
 
 // Reverse leg after a review-mode handoff: the reviewer reports structured
 // findings back to the original author under the same transaction machinery.
-function findingsPrompt(source, target, id, details = '') {
+function findingsPrompt(source, target, id, details = '', sourceLabel = '', targetLabel = '') {
   const userDetails = String(details || '');
+  const srcName = sourceLabel || agentSpec(source)?.label || source;
+  const dstName = targetLabel || agentSpec(target)?.label || target;
   return [
-    `Report your review findings from ${AGENTS[source].label} back to ${AGENTS[target].label}, who authored the work you just reviewed.`,
+    `Report your review findings from ${srcName} back to ${dstName}, who authored the work you just reviewed.`,
     'Do not start new implementation work. Report only findings you actually verified, with concrete evidence.',
     ...(userDetails.trim() ? [
       '',
@@ -2244,7 +2394,7 @@ function piLaunchArgs() {
 }
 
 function launchArgs(agent) {
-  const spec = AGENTS[agent];
+  const spec = agentSpec(agent);
   if (!spec) return '';
   // Agents whose args need composition (hook/plugin wiring) carry a launcher
   // in the registry; everyone else is the plain argsSetting.
@@ -2269,7 +2419,7 @@ function looksLikeVersionString(value) {
 // Does a pane already running something look like this agent, even though we
 // did not launch it (so it carries no @claude_tmux_agent marker)?
 function paneLooksLikeAgent(agent, command, title = '') {
-  const spec = AGENTS[agent];
+  const spec = agentSpec(agent);
   if (!spec) return false;
   const base = path.basename(command || '');
   if (!base) return false;
@@ -2345,14 +2495,15 @@ async function agentSessionInfo(agent, name) {
   // cleanup all exclude mirrored sessions.
   // An empty session_path means the target does not exist: tmux 3.4 answers a
   // missing '=name:' target with exit 0 and an empty line, not an error.
+  const agentType = agentTypeOf(agent) || agent;
   if (!sessionPath) return { exists: false, ready: false };
-  if (AGENTS[agent]?.attachSession) return { exists: true, ready: true, ...base };
+  if (AGENTS[agentType]?.attachSession) return { exists: true, ready: true, ...base };
   const normSessionPath = normalizedPath(sessionPath);
   const normWorkspace = normalizedWorkspace();
   const inWorkspace = normSessionPath === normWorkspace
     || !!(normSessionPath && normWorkspace && normSessionPath.startsWith(normWorkspace + '/.agentmux/worktrees/'));
   if (!inWorkspace) return { exists: false, ready: false };
-  if (marker === agent) {
+  if (marker === agent || marker === agentType) {
     if (running === 'starting' && !shell) {
       await tmux(['set-option', '-p', '-t', tmuxPaneTarget(name), '@claude_tmux_running', '1']);
       return { exists: true, ready: true, ...base };
@@ -2362,20 +2513,21 @@ async function agentSessionInfo(agent, name) {
   // A pane already claimed by another agent must never read as this one. A
   // disabled built-in still owns its marked panes, or turning an agent off
   // would hand its session to whichever other pane pattern happens to match.
-  const claimedByOther = marker && (AGENTS[marker] || BUILTIN_AGENTS[marker]) && marker !== agent;
+  const markerType = agentTypeOf(marker) || marker;
+  const claimedByOther = marker && (AGENTS[markerType] || BUILTIN_AGENTS[markerType]) && markerType !== agentType;
   const identityKey = [serverPid, name, created, panePid].join(":");
   if (shell) paneIdentityCache.delete(identityKey); // the agent exited
   let direct = false;
   if (!claimedByOther) {
-    direct = paneLooksLikeAgent(agent, command, title);
+    direct = paneLooksLikeAgent(agentType, command, title);
     if (direct) {
       // Panes killed without a shell fallback (kill-pane, kill-server, reboot)
       // never hit the delete above — cap the cache so weeks of session churn
       // cannot accumulate stale identities. FIFO drop of the oldest.
       if (paneIdentityCache.size >= 256) paneIdentityCache.delete(paneIdentityCache.keys().next().value);
-      paneIdentityCache.set(identityKey, agent);
+      paneIdentityCache.set(identityKey, agentType);
     }
-    else if (!shell && paneIdentityCache.get(identityKey) === agent) direct = true;
+    else if (!shell && paneIdentityCache.get(identityKey) === agentType) direct = true;
   }
   return { exists: true, ready: direct, ...base };
 }
@@ -2724,7 +2876,7 @@ async function ensureHermesProfile(slug) {
 // Env prefix for the launch command line: empty for every agent except hermes,
 // which gets HERMES_HOME=<profile dir> HERMES_PROFILE=<slug>.
 async function launchEnvPrefix(agent) {
-  if (agent !== 'hermes') return '';
+  if ((agentTypeOf(agent) || agent) !== 'hermes') return '';
   const cwd = workspaceFolder();
   if (!cwd) return '';
   const slug = hermesProfileSlug(cwd);
@@ -3215,17 +3367,18 @@ class TranscriptTail {
     this.stats = null;
   }
 
-  async poll(cwd) {
+  async poll(cwd, preferredSessionId = '') {
     if (this._busy || !cwd) return this.stats;
     this._busy = true;
     try {
       const now = Date.now();
-      if (!this.file || now - this._scanAt > 5000) {
+      if (!this.file || now - this._scanAt > 5000 || (preferredSessionId && this._preferredId !== preferredSessionId)) {
         this._scanAt = now;
+        this._preferredId = preferredSessionId || '';
         // Agents without readable local transcripts (e.g. Antigravity, whose
         // conversations live in a database) simply report no telemetry.
-        const newest = this.agent === 'claude' ? await this.newestClaude(cwd)
-          : this.agent === 'codex' ? await this.newestCodex(cwd)
+        const newest = this.agent === 'claude' ? await this.newestClaude(cwd, preferredSessionId)
+          : this.agent === 'codex' ? await this.newestCodex(cwd, preferredSessionId)
             : null;
         if (newest !== this.file) {
           this.reset();
@@ -3247,8 +3400,16 @@ class TranscriptTail {
     return this.stats;
   }
 
-  async newestClaude(cwd) {
+  async newestClaude(cwd, preferredSessionId = '') {
     const dir = getProjectDir(cwd);
+    if (!dir) return null;
+    if (preferredSessionId && !preferredSessionId.includes('/') && !preferredSessionId.includes('\\')) {
+      const exact = path.join(dir, `${path.basename(preferredSessionId)}.jsonl`);
+      try {
+        await fs.promises.access(exact);
+        return exact;
+      } catch { /* fall back to newest */ }
+    }
     try {
       const entries = await fs.promises.readdir(dir);
       let best = null;
@@ -3265,7 +3426,7 @@ class TranscriptTail {
     } catch { return null; }
   }
 
-  async newestCodex(cwd) {
+  async newestCodex(cwd, preferredSessionId = '') {
     const root = path.join(os.homedir(), '.codex', 'sessions');
     const dayDirs = [];
     try {
@@ -3300,17 +3461,28 @@ class TranscriptTail {
     }
     candidates.sort((a, b) => b[0] - a[0]);
     const wanted = normalizedPath(cwd);
+    let fallback = null;
     for (const [, full] of candidates.slice(0, 10)) {
       if (this._cwdMismatch.has(full)) continue;
       // A parse failure (torn write, oversized line) is not "another cwd":
       // only a readable session_meta naming a different folder is remembered.
       const head = await readFirstJsonLine(full);
       if (!head.ok) continue;
-      const sessionCwd = head.value?.payload?.cwd || head.value?.cwd || '';
-      if (sessionCwd && normalizedPath(sessionCwd) === wanted) return full;
-      this._cwdMismatch.add(full);
+      const payload = head.value?.payload || head.value || {};
+      const sessionCwd = payload.cwd || '';
+      if (!sessionCwd || normalizedPath(sessionCwd) !== wanted) {
+        this._cwdMismatch.add(full);
+        continue;
+      }
+      if (preferredSessionId) {
+        const sid = payload.id || payload.session_id || '';
+        if (sid === preferredSessionId) return full;
+        if (!fallback) fallback = full;
+      } else {
+        return full;
+      }
     }
-    return null;
+    return fallback;
   }
 
   async readAppended() {
@@ -3476,13 +3648,16 @@ class ClaudeTmuxView {
     this.presenceTimer = null;
     this.cols = 80;
     this.rows = 24;
+    this.instances = new Map();
+    this.agentState = {};
+    this.inputQueues = {};
+    this.sessionCache = {};
+    this.tails = {};
+    this.initInstances();
     const savedAgent = context.workspaceState.get('claudeTmux.activeAgent');
-    this.activeAgent = AGENTS[savedAgent] ? savedAgent : (AGENT_IDS[0] || 'claude');
+    this.activeAgent = this.hasInstance(savedAgent) ? savedAgent : (AGENT_IDS[0] || 'claude');
     const savedWriter = context.workspaceState.get('claudeTmux.pairWriter');
-    this.writerAgent = AGENTS[savedWriter] ? savedWriter : null;
-    this.agentState = byAgent(() => this.newAgentState());
-    this.inputQueues = byAgent(() => this.newInputQueue());
-    this.sessionCache = byAgent(() => null);
+    this.writerAgent = this.hasInstance(savedWriter) ? savedWriter : null;
     this.unseen = 0;   // changes seen while the view was hidden (badge count)
     this._lastHiddenTickAt = 0;
     this._tickRunning = false;
@@ -3496,13 +3671,13 @@ class ClaudeTmuxView {
     this._subscribed = { agent: null, name: null };
     this.pipeTap = new PipeTap();
     this.eventLog = new EventLog();
-    this.tails = byAgent((agent) => new TranscriptTail(agent));
     this._statusItem = null;
     this.arbiter = null;
     this.lastCompletedHandoff = null;
     this.focusHistory = [];   // most recently focused agents first, for the toggle
     this._presenceRunning = false;
     this._presenceHiddenSkips = 0;
+    this._discoverTick = 0;
     this._resizeRunning = false;
     this._resizeQueued = false;
     this._resizePromise = Promise.resolve();
@@ -3512,6 +3687,310 @@ class ClaudeTmuxView {
     this._statusListeners = [];
     this._stallTimers = {};
     this.initIpcServer();
+  }
+
+  initInstances() {
+    this.instances.clear();
+    this.agentState = {};
+    this.inputQueues = {};
+    this.sessionCache = {};
+    this.tails = {};
+    for (const id of AGENT_IDS) {
+      this.ensureInstance(id, id, 1, null, null);
+    }
+  }
+
+  hasInstance(id) {
+    return !!(id && this.instances.has(id));
+  }
+
+  ensureInstance(id, agentType, instanceNum = 1, tmuxTarget = null, customLabel = null) {
+    if (!id || !agentType || !AGENTS[agentType]) return null;
+    let inst = this.instances.get(id);
+    if (!inst) {
+      inst = {
+        id,
+        agentType,
+        instanceNum,
+        tmuxTarget: tmuxTarget || null,
+        customLabel: customLabel ? String(customLabel).trim().slice(0, 24) : null,
+      };
+      this.instances.set(id, inst);
+    } else {
+      if (tmuxTarget) inst.tmuxTarget = tmuxTarget;
+      if (customLabel !== undefined && customLabel !== null) {
+        inst.customLabel = String(customLabel).trim().slice(0, 24) || null;
+      }
+    }
+    if (!this.agentState[id]) this.agentState[id] = this.newAgentState();
+    if (!this.inputQueues[id]) this.inputQueues[id] = this.newInputQueue();
+    if (!(id in this.sessionCache)) this.sessionCache[id] = null;
+    if (!this.tails[id]) this.tails[id] = new TranscriptTail(agentType);
+    return inst;
+  }
+
+  removeExtraInstance(id) {
+    const inst = this.instances.get(id);
+    if (!inst || id === inst.agentType) return false;
+    this.dropQueuedInput(id);
+    if (this._stallTimers?.[id]) {
+      clearTimeout(this._stallTimers[id]);
+      delete this._stallTimers[id];
+    }
+    this.instances.delete(id);
+    delete this.agentState[id];
+    delete this.inputQueues[id];
+    delete this.sessionCache[id];
+    delete this.tails[id];
+    this.focusHistory = (this.focusHistory || []).filter((a) => a !== id);
+    if (this.writerAgent === id) {
+      this.writerAgent = null;
+      this.context.workspaceState.update('claudeTmux.pairWriter', undefined);
+    }
+    return true;
+  }
+
+  // Ordered list of all registered instance IDs: grouped by AGENT_IDS order,
+  // then sorted by instanceNum within each CLI type.
+  instanceIds() {
+    const out = [];
+    for (const type of AGENT_IDS) {
+      const group = [];
+      for (const inst of this.instances.values()) {
+        if (inst.agentType === type) group.push(inst);
+      }
+      group.sort((a, b) => a.instanceNum - b.instanceNum);
+      for (const inst of group) out.push(inst.id);
+    }
+    return out;
+  }
+
+  instanceLabel(id) {
+    const inst = this.instances.get(id);
+    const spec = inst ? AGENTS[inst.agentType] : agentSpec(id);
+    if (!spec) return id || '';
+    if (inst?.customLabel) return inst.customLabel;
+    if (!inst) return spec.label;
+    if (inst.instanceNum > 1) return `${spec.label} ${inst.instanceNum}`;
+    let presentOfType = 0;
+    for (const other of this.instances.values()) {
+      if (other.agentType === inst.agentType && this.agentState[other.id]?.present) presentOfType++;
+    }
+    return presentOfType > 1 ? `${spec.label} 1` : spec.label;
+  }
+
+  instanceMark(id) {
+    const inst = this.instances.get(id);
+    const spec = inst ? AGENTS[inst.agentType] : agentSpec(id);
+    if (!spec) return derivedMark('', id || '');
+    const baseMark = spec.mark || derivedMark(spec.label, inst ? inst.agentType : id);
+    if (!inst) return baseMark;
+    if (inst.instanceNum > 1) return `${baseMark}${inst.instanceNum}`;
+    let presentOfType = 0;
+    for (const other of this.instances.values()) {
+      if (other.agentType === inst.agentType && this.agentState[other.id]?.present) presentOfType++;
+    }
+    return presentOfType > 1 ? `${baseMark}1` : baseMark;
+  }
+
+  instanceAccent(id) {
+    const inst = this.instances.get(id);
+    const spec = inst ? AGENTS[inst.agentType] : agentSpec(id);
+    return spec?.accent || derivedAccent(inst ? inst.agentType : id);
+  }
+
+  async sessionNameForInstance(id) {
+    const inst = this.instances.get(id);
+    if (inst?.tmuxTarget) return inst.tmuxTarget;
+    return sessionName(id);
+  }
+
+  // Scan the tmux server for all workspace sessions matching registered
+  // startable CLIs so multiple pre-existing or externally launched instances
+  // of the same CLI are discovered and listed automatically.
+  async discoverWorkspaceSessions() {
+    const cwd = workspaceFolder();
+    if (!cwd) return false;
+    const listed = await tmux([
+      'list-sessions', '-F',
+      '#{session_name}\t#{session_path}\t#{@agentmux_agent_type}\t#{@agentmux_instance}\t#{@agentmux_label}',
+    ], TMUX_PROBE_TIMEOUT_MS);
+    if (!listed.ok || !listed.out.trim()) return false;
+    const mirrored = mirroredSessionNames();
+    const knownTargets = new Map();
+    for (const inst of this.instances.values()) {
+      const target = inst.tmuxTarget || this.sessionCache[inst.id]?.name;
+      if (target) knownTargets.set(target, inst);
+    }
+    let added = false;
+    for (const line of listed.out.split('\n')) {
+      if (!line.trim()) continue;
+      const [name, sessionPath = '', explicitType = '', explicitInstance = '', explicitLabel = ''] = line.split('\t');
+      if (!name || name.startsWith('_agentmux_ctl_') || mirrored.has(name)) continue;
+      if (!isWorkspacePath(sessionPath, cwd)) continue;
+      const existing = knownTargets.get(name);
+      if (existing) {
+        if (!existing.tmuxTarget) existing.tmuxTarget = name;
+        const cleanLabel = explicitLabel.trim().slice(0, 24) || null;
+        if (cleanLabel && !existing.customLabel) {
+          existing.customLabel = cleanLabel;
+          added = true;
+        }
+        continue;
+      }
+      const matched = matchSessionToAgentType(name, cwd, explicitType.trim(), explicitInstance.trim());
+      if (!matched || !AGENTS[matched.agentType] || AGENTS[matched.agentType].attachSession) continue;
+      const { agentType } = matched;
+      let instanceNum = matched.instanceNum;
+      let id = matched.preferredId;
+      // Avoid clobbering an already-bound slot pointing at a different tmux session.
+      const primaryTarget = this.instances.get(agentType)?.tmuxTarget || this.sessionCache[agentType]?.name;
+      const primaryBusy = this.agentState[agentType]?.present && primaryTarget && primaryTarget !== name;
+      if (id === agentType && primaryBusy) {
+        id = null;
+        instanceNum = null;
+      } else if (id && id !== agentType && this.instances.has(id) && this.instances.get(id).tmuxTarget !== name) {
+        id = null;
+        instanceNum = null;
+      }
+      if (!id || !instanceNum) {
+        let n = primaryBusy || this.agentState[agentType]?.present ? 2 : 1;
+        while (n < 100) {
+          const candId = formatInstanceId(agentType, n);
+          const candInst = this.instances.get(candId);
+          if (!candInst || (!candInst.tmuxTarget && !this.agentState[candId]?.present)) {
+            id = candId;
+            instanceNum = n;
+            break;
+          }
+          n++;
+        }
+      }
+      if (!id || !instanceNum) continue;
+      const wasNew = !this.instances.has(id);
+      const inst = this.ensureInstance(id, agentType, instanceNum, name, explicitLabel.trim() || null);
+      if (inst) {
+        knownTargets.set(name, inst);
+        if (wasNew) added = true;
+      }
+    }
+    return added;
+  }
+
+  // Allocate the next collision-free instance slot and unique tmux session name
+  // for `agentType`. Slot 1 is reused when idle/absent; otherwise `<type>-2`,
+  // `<type>-3`, ... with `<base>__<n>` (disambiguated by pathHash if another
+  // workspace owns that name).
+  async allocateNewInstance(agentType) {
+    const cwd = workspaceFolder();
+    if (!cwd || !AGENTS[agentType] || AGENTS[agentType].attachSession) return null;
+    await this.discoverWorkspaceSessions();
+    const listed = await tmux(['list-sessions', '-F', '#{session_name}\t#{session_path}'], TMUX_PROBE_TIMEOUT_MS);
+    const allSessions = new Map();
+    if (listed.ok && listed.out) {
+      for (const line of listed.out.split('\n')) {
+        if (!line.trim()) continue;
+        const [name, sessionPath = ''] = line.split('\t');
+        if (name) allSessions.set(name, sessionPath);
+      }
+    }
+    const hash = pathHash(cwd);
+    const inUseTargets = new Set();
+    for (const inst of this.instances.values()) {
+      if (this.agentState[inst.id]?.present) {
+        const t = inst.tmuxTarget || this.sessionCache[inst.id]?.name;
+        if (t) inUseTargets.add(t);
+      }
+    }
+    for (let n = 1; n < 100; n++) {
+      const id = formatInstanceId(agentType, n);
+      if (this.agentState[id]?.present) continue;
+      const base = baseSessionNameForInstance(agentType, n, cwd);
+      if (!base) return null;
+      let candidate = base;
+      const ownerPath = allSessions.get(base);
+      if (ownerPath !== undefined) {
+        if (!isWorkspacePath(ownerPath, cwd)) {
+          candidate = `${base}-${hash}`;
+        } else {
+          // A session with this name already exists in this workspace.
+          // If it's slot 1 and not running (e.g., idle shell), startSession
+          // can reuse it; if another live session or extra slot already sits
+          // on it, pick the next slot number to guarantee zero collisions.
+          if (inUseTargets.has(base) || n >= 2) continue;
+        }
+      }
+      if (allSessions.has(candidate) && candidate !== base) {
+        // Disambiguated hashed name also exists; skip if already in use or n >= 2.
+        if (inUseTargets.has(candidate) || n >= 2 || !isWorkspacePath(allSessions.get(candidate), cwd)) continue;
+      }
+      const inst = this.ensureInstance(id, agentType, n, candidate);
+      return inst;
+    }
+    return null;
+  }
+
+  async startNewSession(agentType) {
+    const type = agentTypeOf(agentType) || agentType;
+    if (!AGENTS[type]) return;
+    if (AGENTS[type].attachSession) return this.startSession(type);
+    const inst = await this.allocateNewInstance(type);
+    if (!inst) {
+      vscode.window.showWarningMessage('Open a folder before starting a tmux agent.');
+      return;
+    }
+    return this.startSession(inst.id);
+  }
+
+  async promptNewInstance() {
+    const items = AGENT_IDS
+      .filter((id) => !AGENTS[id]?.attachSession)
+      .map((id) => {
+        let count = 0;
+        for (const inst of this.instances.values()) {
+          if (inst.agentType === id && this.agentState[inst.id]?.present) count++;
+        }
+        return {
+          label: AGENTS[id].label,
+          description: count ? `${count} running — launch another instance` : 'Start new session',
+          agentType: id,
+        };
+      });
+    const picked = await vscode.window.showQuickPick(items, {
+      placeHolder: 'Start a new instance of which CLI agent?',
+    });
+    if (!picked) return;
+    await this.startNewSession(picked.agentType);
+  }
+
+  async renameInstance(id = this.activeAgent) {
+    const inst = this.instances.get(id);
+    if (!inst || !this.agentState[id]?.present) {
+      vscode.window.showInformationMessage('Select a running agent tab to rename.');
+      return;
+    }
+    const current = this.instanceLabel(id);
+    const next = await vscode.window.showInputBox({
+      prompt: `Tab label for ${id} (leave blank to reset to default)`,
+      value: inst.customLabel || current,
+    });
+    if (next === undefined) return;
+    const trimmed = next.trim().slice(0, 24);
+    inst.customLabel = trimmed || null;
+    const s = this.sessionCache[id]?.name || inst.tmuxTarget || await this.sessionNameForInstance(id);
+    if (s) {
+      if (inst.customLabel) {
+        await tmux(['set-option', '-t', s, '@agentmux_label', inst.customLabel]);
+      } else {
+        await tmux(['set-option', '-u', '-t', s, '@agentmux_label']);
+      }
+      if (cfg().get('tmuxStatusBar') !== false) {
+        await tmux(['set-option', '-t', s, 'status-right',
+          ` AgentMux · ${this.instanceLabel(id)}#{?@agentmux_state, · #{@agentmux_state},}#{?@agentmux_tool, · #{@agentmux_tool},} `]);
+      }
+    }
+    this.postAgents();
+    this.postActiveAgent();
   }
 
   newAgentState() {
@@ -3625,10 +4104,12 @@ class ClaudeTmuxView {
     const action = req && req.action;
     switch (action) {
       case 'list': {
-        const present = Object.keys(AGENTS).filter((a) => this.agentState[a]?.present);
+        const present = this.presentAgents();
         const agents = present.map((a) => ({
           id: a,
-          label: AGENTS[a].label,
+          agentType: this.instances.get(a)?.agentType || agentTypeOf(a) || a,
+          label: this.instanceLabel(a),
+          session: this.sessionCache[a]?.name || this.instances.get(a)?.tmuxTarget || '',
           status: this.agentState[a].status,
           attention: this.agentState[a].attention || null,
           lastTool: this.agentState[a].lastTool || '',
@@ -3649,7 +4130,9 @@ class ClaudeTmuxView {
         socket.write(JSON.stringify({
           ok: true,
           agent,
-          label: AGENTS[agent].label,
+          agentType: this.instances.get(agent)?.agentType || agentTypeOf(agent) || agent,
+          label: this.instanceLabel(agent),
+          session: this.sessionCache[agent]?.name || this.instances.get(agent)?.tmuxTarget || '',
           status: state.status,
           statusSince: state.statusSince,
           attention: state.attention || null,
@@ -3686,7 +4169,7 @@ class ClaudeTmuxView {
           socket.write(JSON.stringify({
             ok: false,
             error: 'agent_blocked',
-            message: `${AGENTS[agent].label} is awaiting input on a question/permission dialog. Complete or cancel the dialog first.`
+            message: `${this.instanceLabel(agent)} is awaiting input on a question/permission dialog. Complete or cancel the dialog first.`
           }) + '\n');
           return;
         }
@@ -3788,6 +4271,7 @@ class ClaudeTmuxView {
   // webview's line cache is only valid against an unbroken delta chain.
   resetLiveFrame(agent) {
     const state = this.agentState[agent];
+    if (!state) return;
     state.lastLiveFrame = null;
     state.lastFrameLines = null;
   }
@@ -3809,7 +4293,9 @@ class ClaudeTmuxView {
 
   invalidateSessionCache(agent) {
     if (agent) this.sessionCache[agent] = null;
-    else this.sessionCache = byAgent(() => null);
+    else {
+      for (const id of this.instanceIds()) this.sessionCache[id] = null;
+    }
   }
 
   resolveWebviewView(view) {
@@ -3848,10 +4334,21 @@ class ClaudeTmuxView {
 
   postAgents() {
     if (!this.view) return;
+    const order = this.instanceIds();
     const agents = {};
-    for (const agent of AGENT_IDS) {
+    for (const agent of order) {
       const state = this.agentState[agent];
+      if (!state) continue;
+      const inst = this.instances.get(agent);
+      const type = inst?.agentType || agentTypeOf(agent) || agent;
       agents[agent] = {
+        id: agent,
+        agentType: type,
+        instanceNum: inst?.instanceNum || 1,
+        label: this.instanceLabel(agent),
+        mark: this.instanceMark(agent),
+        accentChannels: accentChannels(this.instanceAccent(agent)),
+        session: this.sessionCache[agent]?.name || inst?.tmuxTarget || '',
         present: state.present,
         status: state.status,
         statusSince: state.statusSince,
@@ -3868,14 +4365,15 @@ class ClaudeTmuxView {
     }
     this.view.webview.postMessage({
       type: 'agents',
+      order,
       agents,
       activeAgent: this.activeAgent,
       writerAgent: this.writerAgent,
       handoffPhase: this.handoff?.phase || null,
       hasWorkspace: !!workspaceFolder(),
       handBack: !!(this.lastCompletedHandoff && !this.handoff
-        && this.agentState[this.lastCompletedHandoff.source].present
-        && this.agentState[this.lastCompletedHandoff.target].present),
+        && this.agentState[this.lastCompletedHandoff.source]?.present
+        && this.agentState[this.lastCompletedHandoff.target]?.present),
       arbiterPhase: this.arbiter?.phase || null,
     });
     this.updateStatusBar();
@@ -3906,7 +4404,7 @@ class ClaudeTmuxView {
       this._statusItem.command = 'claudeTmux.statusBarCycle';
       this.context.subscriptions.push(this._statusItem);
     }
-    const present = AGENT_IDS.filter((agent) => this.agentState[agent]?.present);
+    const present = this.presentAgents();
     if (cfg().get('statusBarItems') === false || !present.length) {
       this._statusItem.hide();
       return;
@@ -3915,7 +4413,7 @@ class ClaudeTmuxView {
     const state = this.agentState[active];
     const icons = { working: '$(sync~spin)', done: '$(check)', 'needs-input': '$(report)', idle: '$(terminal)' };
     const elapsed = state.status === 'working' ? ' ' + fmtDurationShort(Date.now() - state.statusSince) : '';
-    this._statusItem.text = `${icons[state.status] || icons.idle} ${AGENTS[active].label}${elapsed}`;
+    this._statusItem.text = `${icons[state.status] || icons.idle} ${this.instanceLabel(active)}${elapsed}`;
     const asking = present.filter((agent) => this.agentState[agent].status === 'needs-input');
     this._statusItem.backgroundColor = asking.length
       ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
@@ -3925,7 +4423,7 @@ class ClaudeTmuxView {
     };
     const lines = present.map((agent) => {
       const s = this.agentState[agent];
-      return `${agent === active ? '▶ ' : ''}${AGENTS[agent].label}: ${s.status}${s.lastTool ? ` (${s.lastTool})` : ''}${tel(agent)}`;
+      return `${agent === active ? '▶ ' : ''}${this.instanceLabel(agent)}: ${s.status}${s.lastTool ? ` (${s.lastTool})` : ''}${tel(agent)}`;
     });
     if (asking.length) lines.push(`${asking.length} agent(s) waiting for input`);
     lines.push('State is partly heuristic. Click to cycle focus.');
@@ -3942,7 +4440,7 @@ class ClaudeTmuxView {
 
   setAgentStatus(agent, status) {
     const state = this.agentState[agent];
-    if (state.status === status) return false;
+    if (!state || state.status === status) return false;
     const previous = state.status;
     const heldFor = Date.now() - state.statusSince;
     state.status = status;
@@ -3986,7 +4484,7 @@ class ClaudeTmuxView {
 
   maybeNotifyDone(agent) {
     if (cfg().get('notifyDone') === false) return;
-    const label = AGENTS[agent]?.label || agent;
+    const label = this.instanceLabel(agent);
     vscode.window.showInformationMessage(
       `${label} finished working in the background.`,
       `Switch to ${label}`
@@ -4002,12 +4500,12 @@ class ClaudeTmuxView {
   updateBadge() {
     if (!this.view) return;
     if (this.view.visible) return;
-    const flagged = AGENT_IDS.filter((a) => this.agentState[a].attention);
+    const flagged = this.instanceIds().filter((a) => this.agentState[a]?.attention);
     const value = flagged.length || this.unseen;
     if (!value) { this.view.badge = undefined; return; }
     const tooltip = flagged.length
-      ? flagged.map((a) => `${AGENTS[a].label}: ${this.agentState[a].attention === 'needs-input' ? 'needs input' : 'finished'}`).join(' · ')
-      : `${AGENTS[this.activeAgent].label}: new activity`;
+      ? flagged.map((a) => `${this.instanceLabel(a)}: ${this.agentState[a].attention === 'needs-input' ? 'needs input' : 'finished'}`).join(' · ')
+      : `${this.instanceLabel(this.activeAgent)}: new activity`;
     this.view.badge = { value, tooltip };
   }
 
@@ -4097,9 +4595,9 @@ class ClaudeTmuxView {
         else if (line && !options.length) question = line;
       }
       const cwd = normalizedWorkspace();
-      const pinnedName = this.sessionCache[agent]?.name || '';
+      const pinnedName = this.sessionCache[agent]?.name || this.instances.get(agent)?.tmuxTarget || '';
       const pinned = pinnedName ? await agentSessionInfo(agent, pinnedName) : null;
-      const label = AGENTS[agent].label;
+      const label = this.instanceLabel(agent);
       const buttons = options.length >= 2 ? options.slice(0, 3).map((o) => `${o.digit}: ${o.label.slice(0, 25)}`) : [];
       const choice = await vscode.window.showWarningMessage(
         `${label} is asking: ${question || 'input required'}`, ...buttons, 'Open'
@@ -4246,10 +4744,19 @@ class ClaudeTmuxView {
         return;
       }
       const cwd = normalizedWorkspace();
-      const agentList = AGENT_IDS;
+      // Discover pre-existing or externally launched multi-instance sessions on
+      // forced polls (startup, start/kill, visibility reveal) and periodically.
+      this._discoverTick = (this._discoverTick || 0) + 1;
+      if (force || this._discoverTick === 1 || this._discoverTick % 5 === 0) {
+        if (await this.discoverWorkspaceSessions()) changed = true;
+      }
+      const agentList = this.instanceIds();
       const sessionInfos = await Promise.all(agentList.map(async (agent) => {
         const cached = this.sessionCache[agent];
-        const name = cached?.cwd === cwd ? cached.name : await sessionName(agent);
+        const inst = this.instances.get(agent);
+        const name = cached?.cwd === cwd
+          ? cached.name
+          : (inst?.tmuxTarget || await this.sessionNameForInstance(agent));
         const info = await agentSessionInfo(agent, name);
         return { agent, name, info };
       }));
@@ -4257,17 +4764,20 @@ class ClaudeTmuxView {
       const hooksOn = cfg().get('stateHooks') !== false;
       const telemetryOn = cfg().get('telemetry') !== false;
       const stopped = [];
+      const deadExtra = [];
       // Per-agent follow-up (transcript tail, background capture) touches only
       // that agent's state, so it runs concurrently: N agents used to mean N
       // sequential tmux round-trips on top of the active tick, every 900ms.
       await Promise.all(sessionInfos.map(async ({ agent, name, info }) => {
         const state = this.agentState[agent];
+        if (!state) return;
         // The server was too slow to answer: keep everything as it was and let
         // the next pass re-verify. Marking the session absent here is what used
         // to flash "no session" overlays and drop tabs under multi-window load.
         if (info.transient) return;
         this.rememberSession(agent, cwd, name, info.ready);
         const present = info.ready;
+        if (info.hookSessionId) state.hookSessionId = info.hookSessionId;
         // The pane title came free with the presence read. Hosts that never set
         // one leave it at the machine name, which is noise, not a summary.
         const paneTitle = present && info.title && info.title !== hostname ? info.title.slice(0, 120) : '';
@@ -4295,13 +4805,17 @@ class ClaudeTmuxView {
             this.eventLog.append({ type: 'session', agent, action: 'detected' });
           }
         }
-        if (!present) return;
+        if (!present) {
+          const inst = this.instances.get(agent);
+          if (inst && inst.id !== inst.agentType && !info.exists) deadExtra.push(agent);
+          return;
+        }
         const now = Date.now();
         const backgroundDue = state.status === 'working' || now - state.backgroundPollAt >= 1800;
         const captureBackground = this.view.visible && agent !== this.activeAgent && backgroundDue;
         if (captureBackground) state.backgroundPollAt = now;
         const [stats, tail] = await Promise.all([
-          telemetryOn ? this.tails[agent].poll(cwd) : null,
+          telemetryOn ? this.tails[agent].poll(cwd, state.hookSessionId || '') : null,
           captureBackground ? tmux([
             'capture-pane', '-p', '-e', '-t', tmuxPaneTarget(name),
             ';', 'display-message', '-p', '-t', tmuxPaneTarget(name), META_SENTINEL + META_FORMAT,
@@ -4328,8 +4842,11 @@ class ClaudeTmuxView {
         }
       }));
       if (stopped.length) this.notifyStopped(stopped);
+      for (const extraId of deadExtra) {
+        if (this.removeExtraInstance(extraId)) changed = true;
+      }
 
-      if (this.writerAgent && !this.agentState[this.writerAgent].present) {
+      if (this.writerAgent && !this.agentState[this.writerAgent]?.present) {
         this.writerAgent = null;
         this.context.workspaceState.update('claudeTmux.pairWriter', undefined);
         changed = true;
@@ -4337,15 +4854,15 @@ class ClaudeTmuxView {
 
       if (this.lastCompletedHandoff) {
         const { source, target } = this.lastCompletedHandoff;
-        if (!this.agentState[source].present || !this.agentState[target].present) {
+        if (!this.agentState[source]?.present || !this.agentState[target]?.present) {
           this.lastCompletedHandoff = null;
           changed = true;
         }
       }
 
-      if (!this.agentState[this.activeAgent].present) {
-        const fallback = Object.keys(AGENTS).find((agent) => this.agentState[agent].present);
-        if (fallback) {
+      if (!this.agentState[this.activeAgent]?.present) {
+        const fallback = this.presentAgents()[0] || (this.hasInstance(this.activeAgent) ? null : (AGENT_IDS[0] || 'claude'));
+        if (fallback && fallback !== this.activeAgent) {
           this.activeAgent = fallback;
           this.context.workspaceState.update('claudeTmux.activeAgent', fallback);
           this.postActiveAgent();
@@ -4353,7 +4870,7 @@ class ClaudeTmuxView {
         }
       }
       if (force || changed) this.postAgents();
-      if (changed && this.agentState[this.activeAgent].present) this.tick(true);
+      if (changed && this.agentState[this.activeAgent]?.present) this.tick(true);
       // Background checks piggyback on this loop's visibility gating: an
       // adoption flag or a fresh usage snapshot only matters to a viewer that
       // can see it. Each is fire-and-forget on its own slow timer.
@@ -4378,10 +4895,11 @@ class ClaudeTmuxView {
   // takes every session with it, and seven "stopped" notifications stacked on
   // top of each other say less than one line that names them all.
   notifyStopped(agents) {
-    const labels = agents.map((agent) => AGENTS[agent]?.label || agent);
+    const labels = agents.map((agent) => this.instanceLabel(agent));
     if (agents.length === 1) {
+      const targetType = this.instances.get(agents[0])?.agentType || agentTypeOf(agents[0]) || agents[0];
       vscode.window.showInformationMessage(`${labels[0]} stopped in this workspace.`, 'Start again')
-        .then((choice) => { if (choice === 'Start again') this.startSession(agents[0]); });
+        .then((choice) => { if (choice === 'Start again') this.startNewSession(targetType); });
       return;
     }
     vscode.window.showInformationMessage(
@@ -4396,10 +4914,11 @@ class ClaudeTmuxView {
     const name = line.split(' ')[1] || '';
     if (!name.startsWith('agentmux-')) return;
     const agent = name.slice('agentmux-'.length);
-    if (AGENTS[agent]) this.onPaneEvent(agent);
+    if (this.hasInstance(agent)) this.onPaneEvent(agent);
   }
 
   onPaneEvent(agent) {
+    if (!this.agentState[agent]) return;
     if (agent === this.activeAgent) {
       if (this._eventTickTimer) return;
       this._eventTickTimer = setTimeout(() => {
@@ -4419,7 +4938,7 @@ class ClaudeTmuxView {
     const agent = this.activeAgent;
     const state = this.agentState[agent];
     const name = this.sessionCache[agent]?.name || null;
-    const key = state.present && name ? name : null;
+    const key = state?.present && name ? name : null;
     if (this._subscribed.agent === agent && this._subscribed.name === key) return !!key;
     if (this._subscribed.agent) {
       await controlClient.exec(['refresh-client', '-B', `agentmux-${this._subscribed.agent}`]);
@@ -4456,7 +4975,7 @@ class ClaudeTmuxView {
     if (!live && ['auto', 'pipe'].includes(mode)) {
       const agent = this.activeAgent;
       const name = this.sessionCache[agent]?.name || null;
-      if (this.agentState[agent].present && name && this.view?.visible) {
+      if (this.agentState[agent]?.present && name && this.view?.visible) {
         this.pipeTap.onEvent = (a) => this.onPaneEvent(a);
         live = await this.pipeTap.arm(agent, name);
       } else if (this.pipeTap.live()) {
@@ -4501,14 +5020,19 @@ class ClaudeTmuxView {
       case 'switchAgent': return this.switchAgent(m.agent);
       case 'input':   return this.queueInput(m.agent, m.data, !!m.immediate);
       case 'resize':  return this.setSize(m.cols, m.rows);
-      case 'start':   return this.startSession(m.agent);
-      case 'attach':  return this.attachExisting(m.agent);
+      case 'start':   return m.createNew ? this.startNewSession(m.agent) : this.startSession(m.agent);
+      case 'startNew': return this.startNewSession(m.agent);
+      case 'killInstance': return this.kill(m.agent);
+      case 'renameInstance': return this.renameInstance(m.agent);
+      case 'attach':  return this.attachExisting(m.agent, { createNew: !!m.createNew });
       case 'addTmuxSession':   return this.addTmuxSession();
       case 'removeCustomAgent': return this.removeCustomAgent();
       case 'resume':  return this.startResumed(m.id, m.agent);
-      case 'refresh': this.agentState[this.activeAgent].sessionsSent = false; return this.tick(true);
+      case 'refresh': if (this.agentState[this.activeAgent]) this.agentState[this.activeAgent].sessionsSent = false; return this.tick(true);
       case 'resync':  this.resetLiveFrame(this.activeAgent); return this.tick(true);
       case 'paste':   return this.queueInput(m.agent, m.data, true);
+      case 'pasteImage': return this.handlePasteImage(m);
+      case 'dropUris': return this.handleDropUris(m);
       case 'historyMode': return this.setHistoryMode(m.agent, m.enabled);
       case 'openFile': return this.openFileFromMirror(m);
       case 'promptHistory': return this.postPromptHistory();
@@ -4535,10 +5059,12 @@ class ClaudeTmuxView {
   postActiveAgent() {
     if (!this.view) return;
     const state = this.agentState[this.activeAgent];
+    if (!state) return;
     this.view.webview.postMessage({
       type: 'activeAgent',
       agent: this.activeAgent,
-      label: AGENTS[this.activeAgent].label,
+      agentType: this.instances.get(this.activeAgent)?.agentType || agentTypeOf(this.activeAgent) || this.activeAgent,
+      label: this.instanceLabel(this.activeAgent),
       cachedFrame: state.lastFrame,
       cachedMeta: state.lastMeta,
       cachedName: state.lastName,
@@ -4547,7 +5073,7 @@ class ClaudeTmuxView {
   }
 
   switchAgent(agent) {
-    if (!AGENTS[agent] || !this.agentState[agent].present || agent === this.activeAgent) return;
+    if (!this.hasInstance(agent) || !this.agentState[agent]?.present || agent === this.activeAgent) return;
     this.focusHistory = [this.activeAgent, ...this.focusHistory.filter((a) => a !== this.activeAgent)].slice(0, 8);
     this.activeAgent = agent;
     const state = this.agentState[agent];
@@ -4570,7 +5096,7 @@ class ClaudeTmuxView {
     if (!this.view) return;
     const cwd = workspaceFolder();
     if (!cwd) return;
-    const spec = AGENTS[agent];
+    const spec = agentSpec(agent);
     const list = spec?.listSessions ? await spec.listSessions(cwd) : [];
     this.view.webview.postMessage({
       type: 'sessions',
@@ -4583,15 +5109,22 @@ class ClaudeTmuxView {
   }
 
   // Create (or replace) the folder's tmux session resuming one conversation.
-  async startResumed(id, agent = 'claude') {
-    const spec = AGENTS[agent];
+  async startResumed(id, agent = 'claude', { createNew = false } = {}) {
+    const spec = agentSpec(agent);
     if (!id || !spec?.resumeById || spec.attachSession) return;
-    if (agent === 'codex') await this.warnCodexRuleConflict();
+    const type = agentTypeOf(agent) || agent;
+    if (type === 'codex') await this.warnCodexRuleConflict();
+    if (createNew) {
+      const inst = await this.allocateNewInstance(type);
+      if (!inst) return;
+      await this.createSession(inst.id, spec.resumeById(id, launchArgs(type), workspaceFolder()));
+      return;
+    }
     await this.replaceSession(agent, spec.resumeById(id, launchArgs(agent), workspaceFolder()), 'Resume');
   }
 
-  queueInput(agent, data, immediate = false, system = false) {
-    if (!AGENTS[agent] || !data) return Promise.resolve();
+  queueInput(agent, data, immediate = false, system = false, forcePaste = false) {
+    if (!this.hasInstance(agent) || !data) return Promise.resolve();
     const queue = this.inputQueues[agent];
     if (!system && this.handoff && ['drafting', 'delivering', 'awaitingAck', 'ackTimeout'].includes(this.handoff.phase)) {
       if (this.view) this.view.webview.postMessage({ type: 'inputSuspended', agent, reason: 'handoff' });
@@ -4628,7 +5161,7 @@ class ClaudeTmuxView {
     }
     queue.cwd = cwd;
     queue.data += data;
-    queue.paste = queue.paste || (immediate && (data.length > 256 || data.includes('\n')));
+    queue.paste = queue.paste || !!forcePaste || (immediate && (data.length > 256 || data.includes('\n')));
     if (data.includes('\r')) {
       const state = this.agentState[agent];
       state.lastActivity = Date.now();
@@ -4691,6 +5224,85 @@ class ClaudeTmuxView {
     vscode.window.showInformationMessage('AgentMux prompt history cleared for this workspace.');
   }
 
+  // ---- image paste & drag-and-drop -------------------------------------------
+  // Saves clipboard or dropped images onto the tmux host (inside the gitignored
+  // .claude/agentmux/ directory so sandboxed CLIs and Remote-SSH hosts can read
+  // them, falling back to os.tmpdir()) and bracketed-pastes the file path into
+  // the active agent pane so Claude Code, Codex, OpenCode, etc. attach it.
+  async handlePasteImage(message) {
+    const agent = message?.agent || this.activeAgent;
+    if (!this.hasInstance(agent)) return { ok: false, reason: 'unknown-agent' };
+    if (this.handoff && ['drafting', 'delivering', 'awaitingAck', 'ackTimeout'].includes(this.handoff.phase)) {
+      if (this.view) this.view.webview.postMessage({ type: 'inputSuspended', agent, reason: 'handoff' });
+      return { ok: false, reason: 'handoff' };
+    }
+    if (this.arbiter && ['delivering', 'gathering'].includes(this.arbiter.phase)) {
+      if (this.view) this.view.webview.postMessage({ type: 'inputSuspended', agent, reason: 'arbiter' });
+      return { ok: false, reason: 'arbiter' };
+    }
+    if (this.writerAgent && agent !== this.writerAgent) {
+      if (this.view) this.view.webview.postMessage({ type: 'inputLocked', agent, writerAgent: this.writerAgent });
+      return { ok: false, reason: 'pair-locked' };
+    }
+    const mime = String(message?.mime || '').toLowerCase().split(';')[0].trim();
+    const ext = IMAGE_MIME_EXT[mime];
+    if (!ext) {
+      if (this.view) this.view.webview.postMessage({ type: 'inputError', agent, reason: 'unsupported-image' });
+      return { ok: false, reason: 'unsupported-image' };
+    }
+    const raw = typeof message?.data === 'string' ? message.data : '';
+    const b64 = raw.startsWith('data:') ? raw.slice(raw.indexOf(',') + 1) : raw;
+    if (!b64) return { ok: false, reason: 'empty' };
+    // Quick pre-check before allocating a large Buffer (~4/3 base64 expansion).
+    if (b64.length > Math.ceil((IMAGE_PASTE_MAX_BYTES * 4) / 3) + 16) {
+      if (this.view) this.view.webview.postMessage({ type: 'inputError', agent, reason: 'image-too-large' });
+      return { ok: false, reason: 'image-too-large' };
+    }
+    const buf = Buffer.from(b64, 'base64');
+    if (!buf.length) return { ok: false, reason: 'empty' };
+    if (buf.length > IMAGE_PASTE_MAX_BYTES) {
+      if (this.view) this.view.webview.postMessage({ type: 'inputError', agent, reason: 'image-too-large' });
+      return { ok: false, reason: 'image-too-large' };
+    }
+    let dir = null;
+    try {
+      dir = this.eventLog.ensureDir();
+    } catch { dir = null; }
+    if (!dir) dir = os.tmpdir();
+    const fileName = `paste-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`;
+    const filePath = path.join(dir, fileName);
+    try {
+      await fs.promises.writeFile(filePath, buf);
+    } catch {
+      if (this.view) this.view.webview.postMessage({ type: 'inputError', agent, reason: 'image-write' });
+      return { ok: false, reason: 'image-write' };
+    }
+    const delivered = await this.queueInput(agent, formatTerminalPath(filePath) + ' ', true, false, true);
+    if (delivered === false) return { ok: false, reason: 'not-delivered', path: filePath };
+    if (this.view) this.view.webview.postMessage({ type: 'imagePasted', agent, name: fileName, path: filePath });
+    return { ok: true, path: filePath };
+  }
+
+  async handleDropUris(message) {
+    const agent = message?.agent || this.activeAgent;
+    if (!this.hasInstance(agent)) return { ok: false, reason: 'unknown-agent' };
+    const uris = Array.isArray(message?.uris) ? message.uris : [];
+    const paths = uris.map(uriToHostPath).filter(Boolean).slice(0, 12);
+    if (!paths.length) return { ok: false, reason: 'empty' };
+    const payload = paths.map(formatTerminalPath).join(' ') + ' ';
+    const delivered = await this.queueInput(agent, payload, true, false, true);
+    if (delivered === false) return { ok: false, reason: 'not-delivered' };
+    if (this.view) {
+      this.view.webview.postMessage({
+        type: 'imagePasted',
+        agent,
+        name: paths.length === 1 ? path.basename(paths[0]) : `${paths.length} files`,
+        path: paths[0],
+      });
+    }
+    return { ok: true, paths };
+  }
+
   // ---- clickable paths -------------------------------------------------------
   async openFileFromMirror(message) {
     const cwd = workspaceFolder();
@@ -4720,16 +5332,17 @@ class ClaudeTmuxView {
   // Most of an agent's status is inferred, so when the dot is wrong the user
   // needs to see WHICH signal won: the hook, a screen rule, or decay.
   async explainState(agent = this.activeAgent) {
-    const spec = AGENTS[agent];
+    const spec = agentSpec(agent);
     if (!spec) return;
     const state = this.agentState[agent];
+    if (!state) return;
     const cwd = normalizedWorkspace();
-    const name = this.cachedReadySession(agent, cwd) || await sessionName(agent);
+    const name = this.cachedReadySession(agent, cwd) || await this.sessionNameForInstance(agent);
     const info = await agentSessionInfo(agent, name);
     const hooksOn = cfg().get('stateHooks') !== false;
     const rules = detectionRules(agent);
     const lines = [
-      `${spec.label} (${agent}) — ${new Date().toLocaleTimeString()}`,
+      `${this.instanceLabel(agent)} (${agent}) — ${new Date().toLocaleTimeString()}`,
       `  tmux session   : ${name}${info.exists ? '' : '  (not found for this workspace)'}`
         + (spec.attachSession ? '  [free mode: mirrored, not managed]' : ''),
       `  pane command   : ${info.command || '(none)'}`,
@@ -4749,7 +5362,7 @@ class ClaudeTmuxView {
       `  frozen         : ${state.detectionHold ? 'yes — a hold rule matched (viewer/picker covering the pane)' : 'no'}`,
       '',
       ...explainLines(agent, detectionContext(state.lastFrame || '', state.paneTitle)),
-      `  override these : claudeTmux.detectionRules -> "${agent}"`,
+      `  override these : claudeTmux.detectionRules -> "${agentTypeOf(agent) || agent}"`,
       '',
       `  last frame chg : ${state.lastChange ? fmtDurationShort(Date.now() - state.lastChange) + ' ago' : '(never)'}`,
       `  last activity  : ${state.lastActivity ? fmtDurationShort(Date.now() - state.lastActivity) + ' ago' : '(never)'}`,
@@ -4932,7 +5545,7 @@ class ClaudeTmuxView {
     this.eventLog.append({ type: 'input-discarded', agent, reason, failedBytes, pendingBytes });
     // Throttled so a sustained outage logs the first failure and then one line in ten.
     if (count === 1 || count % 10 === 0) {
-      const label = AGENTS[agent]?.label || agent;
+      const label = this.instanceLabel(agent);
       this.output().appendLine(
         `[${new Date().toLocaleTimeString()}] AgentMux: input to ${label} not delivered (${reason}): `
         + `${failedBytes} bytes discarded${pendingBytes ? `, ${pendingBytes} pending discarded` : ''} (#${count}).`
@@ -4980,7 +5593,7 @@ class ClaudeTmuxView {
         }
       }
       if (!s) {
-        s = await sessionName(agent);
+        s = await this.sessionNameForInstance(agent);
         const info = await agentSessionInfo(agent, s);
         if (info.transient) return { ok: false, transient: true, reason: 'timeout', unsent: data };
         if (!s || !info.ready) {
@@ -5099,7 +5712,8 @@ class ClaudeTmuxView {
       queue.timer = null;
       queue.suspended = true;
     }
-    this.inputQueues = byAgent(() => this.newInputQueue());
+    this.inputQueues = {};
+    for (const id of this.instanceIds()) this.inputQueues[id] = this.newInputQueue();
   }
 
   async setSize(cols, rows) {
@@ -5123,7 +5737,7 @@ class ClaudeTmuxView {
         if (!cwd) break;
         let s = this.cachedReadySession(agent, cwd);
         if (!s) {
-          s = await sessionName(agent);
+          s = await this.sessionNameForInstance(agent);
           const info = await agentSessionInfo(agent, s);
           if (!info.ready) break;
           this.rememberSession(agent, cwd, s, true);
@@ -5139,25 +5753,31 @@ class ClaudeTmuxView {
   }
 
   async startSession(agent = this.activeAgent) {
-    if (!AGENTS[agent]) return;
+    const spec = agentSpec(agent);
+    if (!spec) return;
+    const type = agentTypeOf(agent) || agent;
+    if (!this.hasInstance(agent)) {
+      const parsed = parseInstanceId(agent);
+      this.ensureInstance(agent, type, parsed?.instanceNum || 1);
+    }
     // Free mode never starts anything: the session is the user's, and it either
     // exists (mirror it) or it does not (say so).
-    const mirrored = AGENTS[agent].attachSession;
+    const mirrored = spec.attachSession;
     if (mirrored) {
       const info = await agentSessionInfo(agent, mirrored);
       if (!info.exists) {
         vscode.window.showWarningMessage(
-          `tmux session "${mirrored}" is not running. ${AGENTS[agent].label} mirrors a session you start yourself.`
+          `tmux session "${mirrored}" is not running. ${spec.label} mirrors a session you start yourself.`
         );
         return;
       }
       this.agentState[agent].present = true;
       return this.activateSession(agent);
     }
-    if (agent === 'codex') await this.warnCodexRuleConflict();
-    const args = launchArgs(agent);
-    const command = `${AGENTS[agent].command}${args ? ' ' + args : ''}`;
-    const s = await sessionName(agent);
+    if (type === 'codex') await this.warnCodexRuleConflict();
+    const args = launchArgs(type);
+    const command = `${spec.command}${args ? ' ' + args : ''}`;
+    const s = await this.sessionNameForInstance(agent);
     const existing = await agentSessionInfo(agent, s);
     if (existing.ready) {
       this.agentState[agent].present = true;
@@ -5223,12 +5843,12 @@ class ClaudeTmuxView {
     if (!cwd) return;
     const wtDir = path.join(cwd, '.agentmux', 'worktrees', agent);
     if (!fs.existsSync(wtDir)) {
-      vscode.window.showInformationMessage(`No dedicated worktree found for ${AGENTS[agent]?.label || agent}.`);
+      vscode.window.showInformationMessage(`No dedicated worktree found for ${this.instanceLabel(agent)}.`);
       return;
     }
     const res = await runFile('git', ['worktree', 'remove', wtDir, '--force'], cwd);
     if (res.ok) {
-      vscode.window.showInformationMessage(`Removed dedicated worktree for ${AGENTS[agent]?.label || agent}.`);
+      vscode.window.showInformationMessage(`Removed dedicated worktree for ${this.instanceLabel(agent)}.`);
     } else {
       vscode.window.showErrorMessage(`Failed to remove worktree: ${res.out || res.err}`);
     }
@@ -5244,7 +5864,7 @@ class ClaudeTmuxView {
       const wt = await this.ensureAgentWorktree(agent, cwd);
       if (wt) cwd = wt;
     }
-    const s = await sessionName(agent);
+    const s = await this.sessionNameForInstance(agent);
     const created = await tmux([
       'new-session', '-d', '-s', s,
       '-x', String(this.cols || 80), '-y', String(this.rows || 24), '-c', cwd,
@@ -5254,6 +5874,8 @@ class ClaudeTmuxView {
       vscode.window.showErrorMessage(`Cannot create tmux session "${s}" for this workspace.`);
       return;
     }
+    const inst = this.instances.get(agent);
+    if (inst) inst.tmuxTarget = s;
     // Give the login shell time to install its prompt/key bindings before keys
     // are injected; otherwise fast local starts can race shell initialization.
     await delay(250);
@@ -5261,11 +5883,13 @@ class ClaudeTmuxView {
     if (!await this.runAgentCommand(agent, s, command)) {
       await tmux(['kill-session', '-t', tmuxSessionTarget(s)]);
       await this.reportLaunchFailure(agent, s);
+      if (inst && inst.id !== inst.agentType) this.removeExtraInstance(agent);
       return;
     }
     // Fresh pane: anything still debounced in the queue belonged to the
     // previous incarnation and must not fire here.
     this.dropQueuedInput(agent);
+    this.rememberSession(agent, normalizedWorkspace(), s, true);
     this.activateSession(agent);
   }
 
@@ -5273,9 +5897,11 @@ class ClaudeTmuxView {
   // Naming only the tmux session left the user to guess, so the preflight probe
   // is consulted and the install command offered.
   async reportLaunchFailure(agent, name) {
-    const spec = AGENTS[agent];
+    const type = agentTypeOf(agent) || agent;
+    const spec = AGENTS[type] || agentSpec(agent);
+    if (!spec) return;
     await this.runPreflight(true);
-    if (this._preflight?.agents?.[agent] !== false) {
+    if (this._preflight?.agents?.[type] !== false) {
       vscode.window.showErrorMessage(`Cannot start ${spec.label} in tmux session "${name}".`);
       return;
     }
@@ -5294,15 +5920,24 @@ class ClaudeTmuxView {
   }
 
   async runAgentCommand(agent, name, command) {
+    const type = agentTypeOf(agent) || agent;
     const generation = crypto.randomBytes(12).toString('hex');
     const generationSet = await tmux([
       'set-option', '-p', '-t', tmuxPaneTarget(name), '@claude_tmux_generation', generation,
     ]);
     if (!generationSet.ok) return false;
-    await tmux(['set-option', '-p', '-t', tmuxPaneTarget(name), '@claude_tmux_agent', agent]);
+    await tmux(['set-option', '-p', '-t', tmuxPaneTarget(name), '@claude_tmux_agent', type]);
     await tmux(['set-option', '-p', '-t', tmuxPaneTarget(name), '@claude_tmux_running', 'starting']);
     await tmux(['set-option', '-p', '-t', tmuxPaneTarget(name), '@agentmux_state', '']);
     await tmux(['set-option', '-p', '-t', tmuxPaneTarget(name), '@agentmux_tool', '']);
+    // Stamp session-level metadata so multi-instance discovery restores exact
+    // agentType, instance ID, and any custom label across restarts.
+    await tmux(['set-option', '-t', name, '@agentmux_agent_type', type]);
+    await tmux(['set-option', '-t', name, '@agentmux_instance', agent]);
+    const inst = this.instances.get(agent);
+    if (inst?.customLabel) {
+      await tmux(['set-option', '-t', name, '@agentmux_label', inst.customLabel]);
+    }
     if (cfg().get('tmuxStatusBar') !== false) {
       // Only useful, extension-related facts on the tmux status line for anyone
       // attached in a real terminal. Session options: plain name (set-option
@@ -5310,7 +5945,7 @@ class ClaudeTmuxView {
       await tmux(['set-option', '-t', name, 'status-interval', '5']);
       await tmux(['set-option', '-t', name, 'status-right-length', '60']);
       await tmux(['set-option', '-t', name, 'status-right',
-        ` AgentMux · ${AGENTS[agent].label}#{?@agentmux_state, · #{@agentmux_state},}#{?@agentmux_tool, · #{@agentmux_tool},} `]);
+        ` AgentMux · ${this.instanceLabel(agent)}#{?@agentmux_state, · #{@agentmux_state},}#{?@agentmux_tool, · #{@agentmux_tool},} `]);
     }
     const cleanup = `tmux set-option -p -t ${shellQuote(tmuxPaneTarget(name))} @claude_tmux_running 0`;
     // AGENTMUX=1 marks this pane as ours. Integrations that live in a tool's
@@ -5318,7 +5953,7 @@ class ClaudeTmuxView {
     // agent you start yourself is never affected by AgentMux's presence.
     // Hermes launches additionally carry the per-project profile env (created
     // on first use), so each project gets its own isolated Hermes profile.
-    const envPrefix = await launchEnvPrefix(agent);
+    const envPrefix = await launchEnvPrefix(type);
     const sent = await tmux([
       'send-keys', '-t', tmuxPaneTarget(name), `${envPrefix}AGENTMUX=1 ${command}; ${cleanup}`, 'Enter',
     ]);
@@ -5360,10 +5995,10 @@ class ClaudeTmuxView {
   async replaceSession(agent, command, action) {
     const cwd = workspaceFolder();
     if (!cwd) return;
-    const s = await sessionName(agent);
+    const s = await this.sessionNameForInstance(agent);
     if (await sessionBelongsToWorkspace(s)) {
       const go = await vscode.window.showWarningMessage(
-        `Replace this workspace's "${s}" session? The running ${AGENTS[agent].label} process will stop.`,
+        `Replace this workspace's "${s}" session? The running ${this.instanceLabel(agent)} process will stop.`,
         { modal: true }, action
       );
       if (go !== action) return;
@@ -5417,7 +6052,7 @@ class ClaudeTmuxView {
   }
 
   setHistoryMode(agent, enabled) {
-    if (!AGENTS[agent]) return;
+    if (!this.hasInstance(agent)) return;
     const state = this.agentState[agent];
     if (state.historyMode === !!enabled) return;
     const limit = Math.max(0, Math.min(5000, cfg().get('scrollbackLines') ?? 1000));
@@ -5468,9 +6103,10 @@ class ClaudeTmuxView {
       return;
     }
     const state = this.agentState[agent];
+    if (!state) return;
     const cwdNorm = normalizedWorkspace();
     const cachedEntry = this.cachedSessionEntry(agent, cwdNorm);
-    const s = cachedEntry ? cachedEntry.name : await sessionName(agent);
+    const s = cachedEntry ? cachedEntry.name : await this.sessionNameForInstance(agent);
     const configuredScrollback = cfg().get('scrollbackLines');
     const scrollback = Math.trunc(Math.max(0, Math.min(5000, configuredScrollback == null ? 1000 : configuredScrollback)));
     const historyMode = state.historyMode;
@@ -5597,52 +6233,69 @@ class ClaudeTmuxView {
   }
 
   // public actions used by commands
-  async restart() {
-    const agent = this.activeAgent;
-    if (AGENTS[agent]?.attachSession) {
+  async restart(agent = this.activeAgent) {
+    const spec = agentSpec(agent);
+    if (!spec) return;
+    const type = agentTypeOf(agent) || agent;
+    if (spec.attachSession) {
       vscode.window.showInformationMessage(
-        `${AGENTS[agent].label} mirrors the existing tmux session "${AGENTS[agent].attachSession}". AgentMux never restarts a session it did not create.`
+        `${this.instanceLabel(agent)} mirrors the existing tmux session "${spec.attachSession}". AgentMux never restarts a session it did not create.`
       );
       return;
     }
-    if (agent === 'codex') await this.warnCodexRuleConflict();
-    const s = await sessionName(agent);
-    if (!await sessionBelongsToWorkspace(s)) return this.startSession();
-    const args = launchArgs(agent);
-    const command = `${AGENTS[agent].command}${args ? ' ' + args : ''}`;
+    if (type === 'codex') await this.warnCodexRuleConflict();
+    const s = await this.sessionNameForInstance(agent);
+    if (!await sessionBelongsToWorkspace(s)) return this.startSession(agent);
+    const args = launchArgs(type);
+    const command = `${spec.command}${args ? ' ' + args : ''}`;
     await this.replaceSession(agent, command, 'Restart');
   }
 
-  async kill() {
-    const agent = this.activeAgent;
-    const s = await sessionName(agent);
+  async kill(agent = this.activeAgent) {
+    if (!this.hasInstance(agent)) return;
+    const spec = agentSpec(agent);
+    const s = await this.sessionNameForInstance(agent);
+    const label = this.instanceLabel(agent);
     // A mirrored session belongs to the user, so it is not gated on the
     // workspace root — but the confirmation says plainly that AgentMux did not
     // create it, because killing it is not "cleaning up after ourselves".
-    const mirrored = !!AGENTS[agent]?.attachSession;
+    const mirrored = !!spec?.attachSession;
     const alive = mirrored
       ? (await tmux(['has-session', '-t', tmuxSessionTarget(s)])).ok
       : await sessionBelongsToWorkspace(s);
     if (!alive) {
       vscode.window.showInformationMessage(mirrored
         ? `tmux session "${s}" is not running.`
-        : `No ${AGENTS[agent].label} tmux session for this workspace.`);
+        : `No ${label} tmux session for this workspace.`);
       return;
     }
     const pick = await vscode.window.showWarningMessage(
       mirrored
         ? `Kill tmux session "${s}"? AgentMux did not create it — it is only mirrored here, and anything running in it will stop.`
-        : `Kill tmux session "${s}"? ${AGENTS[agent].label} and anything running in it will stop.`,
+        : `Kill tmux session "${s}"? ${label} and anything running in it will stop.`,
       { modal: true }, 'Kill'
     );
     if (pick !== 'Kill') return;
     await this.withInputSuspended(agent, () => tmux(['kill-session', '-t', tmuxSessionTarget(s)]));
     this.invalidateSessionCache(agent);
     this.dropQueuedInput(agent);
-    this.agentState[agent] = this.newAgentState();
-    if (this.writerAgent === agent) {
-      this.writerAgent = null;
-      this.context.workspaceState.update('claudeTmux.pairWriter', undefined);
+    const inst = this.instances.get(agent);
+    const isExtra = !!(inst && inst.id !== inst.agentType);
+    if (isExtra) {
+      this.removeExtraInstance(agent);
+    } else {
+      if (inst) { inst.tmuxTarget = null; inst.customLabel = null; }
+      this.agentState[agent] = this.newAgentState();
+      if (this.writerAgent === agent) {
+        this.writerAgent = null;
+        this.context.workspaceState.update('claudeTmux.pairWriter', undefined);
+      }
+    }
+    if (this.activeAgent === agent) {
+      const next = this.presentAgents()[0] || (AGENT_IDS[0] || 'claude');
+      this.activeAgent = next;
+      this.context.workspaceState.update('claudeTmux.activeAgent', next);
+      this.postActiveAgent();
     }
     this.postAgents();
     this.pollPresence(true);
@@ -5691,8 +6344,8 @@ class ClaudeTmuxView {
     const here = normalizedPath(cwd);
     // Names currently in use, so a live agent is never mistaken for a leftover.
     const live = new Set();
-    for (const agent of cleanupAgents) {
-      if (this.agentState[agent]?.present) live.add(await sessionName(agent));
+    for (const agent of this.presentAgents()) {
+      live.add(await this.sessionNameForInstance(agent));
     }
     const items = [];
     for (const line of listed.out.split('\n')) {
@@ -5761,11 +6414,11 @@ class ClaudeTmuxView {
   // information the status bar already carries.
 
   presentAgents() {
-    return AGENT_IDS.filter((agent) => this.agentState[agent]?.present);
+    return this.instanceIds().filter((agent) => this.agentState[agent]?.present);
   }
 
   async focusAgentTab(agent) {
-    if (!AGENTS[agent]) return false;
+    if (!this.hasInstance(agent)) return false;
     await vscode.commands.executeCommand('claudeTmux.view.focus');
     if (agent !== this.activeAgent) this.switchAgent(agent);
     return true;
@@ -5834,7 +6487,7 @@ class ClaudeTmuxView {
     // A named agent that is unknown or disabled must never fall back silently
     // to whatever tab is active: an orchestrator asking for hermes while
     // hermes is off would type its prompt into the wrong agent.
-    return AGENTS[id] ? id : null;
+    return this.hasInstance(id) ? id : null;
   }
 
   // Live status without depending on the side bar being open: the presence loop
@@ -5844,7 +6497,7 @@ class ClaudeTmuxView {
     if (this.view) return { present: !!state?.present, status: state?.status || 'idle' };
     const cwd = normalizedWorkspace();
     if (!cwd) return { present: false, status: 'idle' };
-    const name = this.cachedReadySession(agent, cwd) || await sessionName(agent);
+    const name = this.cachedReadySession(agent, cwd) || await this.sessionNameForInstance(agent);
     const info = await agentSessionInfo(agent, name);
     if (!info.ready) return { present: false, status: 'idle' };
     const hooked = cfg().get('stateHooks') !== false ? info.hookState : '';
@@ -5857,7 +6510,7 @@ class ClaudeTmuxView {
     let text = typeof args === 'string' ? undefined : args?.text;
     if (typeof text !== 'string') {
       text = await vscode.window.showInputBox({
-        prompt: `Send to ${AGENTS[agent].label}`,
+        prompt: `Send to ${this.instanceLabel(agent)}`,
         placeHolder: 'Text to type into the agent, then submit',
       });
       if (text === undefined) return { ok: false, agent, reason: 'cancelled' };
@@ -5883,7 +6536,7 @@ class ClaudeTmuxView {
     if (!agent) return { ok: false, agent: null, reason: 'unknown-agent' };
     const cwd = normalizedWorkspace();
     if (!cwd) return { ok: false, agent, reason: 'no-workspace' };
-    const name = this.cachedReadySession(agent, cwd) || await sessionName(agent);
+    const name = this.cachedReadySession(agent, cwd) || await this.sessionNameForInstance(agent);
     const info = await agentSessionInfo(agent, name);
     if (!info.ready) return { ok: false, agent, reason: 'not-running' };
     const lines = Math.max(1, Math.min(10000, Number(args?.lines) || this.rows || 24));
@@ -5892,7 +6545,7 @@ class ClaudeTmuxView {
     const text = stripAnsi(captured.out).replace(/\s+$/, '');
     // Called from the palette there is no caller to hand the text to, so show it.
     if (args?.quiet !== true) {
-      this.output().appendLine(`--- ${AGENTS[agent].label} (${name}), last ${lines} line(s) ---`);
+      this.output().appendLine(`--- ${this.instanceLabel(agent)} (${name}), last ${lines} line(s) ---`);
       this.output().appendLine(text);
       this.output().appendLine('');
       this.output().show(true);
@@ -5902,19 +6555,22 @@ class ClaudeTmuxView {
 
   agentStatus(args = {}) {
     const wanted = typeof args === 'string' ? args : args?.agent;
-    if (wanted && !AGENTS[wanted]) return { error: 'unknown-agent', agent: wanted };
-    const ids = wanted ? [wanted] : AGENT_IDS;
+    if (wanted && !this.hasInstance(wanted)) return { error: 'unknown-agent', agent: wanted };
+    const ids = wanted ? [wanted] : this.instanceIds();
     const report = {};
     for (const agent of ids) {
       const state = this.agentState[agent] || {};
+      const spec = agentSpec(agent);
       report[agent] = {
+        agentType: this.instances.get(agent)?.agentType || agentTypeOf(agent) || agent,
+        label: this.instanceLabel(agent),
         present: !!state.present,
         status: state.status || 'idle',
         forMs: state.statusSince ? Date.now() - state.statusSince : 0,
         tool: state.lastTool || '',
         title: state.paneTitle || '',
         writer: this.writerAgent === agent,
-        mirrored: !!AGENTS[agent].attachSession,
+        mirrored: !!spec?.attachSession,
       };
     }
     if (args?.quiet !== true && !this.view) {
@@ -5956,8 +6612,8 @@ class ClaudeTmuxView {
     }
     // Sessions AgentMux already drives (managed or mirrored) are not offered.
     const taken = new Set();
-    for (const agent of AGENT_IDS) {
-      const name = await sessionName(agent);
+    for (const agent of this.instanceIds()) {
+      const name = await this.sessionNameForInstance(agent);
       if (name) taken.add(name);
     }
     const items = [];
@@ -6012,8 +6668,8 @@ class ClaudeTmuxView {
     if (!listed.ok || !listed.out.trim()) return;
     const driven = mirroredSessionNames();
     for (const e of mirroredAgentEntries()) if (e.session) driven.add(e.session);
-    for (const agent of AGENT_IDS) {
-      const name = this.sessionCache[agent]?.name;
+    for (const agent of this.instanceIds()) {
+      const name = this.sessionCache[agent]?.name || this.instances.get(agent)?.tmuxTarget;
       if (name) driven.add(name);
     }
     const adopted = [];
@@ -6299,7 +6955,7 @@ class ClaudeTmuxView {
   // supports: its own delete command (opencode, hermes) or removing the
   // transcript (claude, codex). The per-agent action lives in the registry.
   async deleteConversation(agent, id) {
-    const spec = AGENTS[agent];
+    const spec = agentSpec(agent);
     if (!spec?.deleteConversation || !id) return;
     const go = await vscode.window.showWarningMessage(
       `Delete this ${spec.label} conversation? This removes it from disk and cannot be undone.`,
@@ -6317,20 +6973,25 @@ class ClaudeTmuxView {
 
   // Manage only this workspace's agent sessions (session_path === this root).
   async killPick() {
+    await this.discoverWorkspaceSessions();
     const items = [];
-    for (const agent of Object.keys(AGENTS)) {
+    const seen = new Set();
+    for (const agent of this.instanceIds()) {
       // Free-mode sessions are not this workspace's to manage in bulk; the
       // single-session Kill command still offers them, with its own warning.
-      if (AGENTS[agent].attachSession) continue;
-      const name = await sessionName(agent);
+      const spec = agentSpec(agent);
+      if (!spec || spec.attachSession) continue;
+      const name = await this.sessionNameForInstance(agent);
+      if (!name || seen.has(name)) continue;
       if (!await sessionBelongsToWorkspace(name)) continue;
+      seen.add(name);
       const info = await tmux([
         'display-message', '-p', '-t', tmuxPaneTarget(name),
         '#{session_windows}\t#{?session_attached,attached,detached}',
       ]);
       const [wins, state] = (info.out || '').trim().split('\t');
       items.push({
-        label: `${AGENTS[agent].label}: ${name}`,
+        label: `${this.instanceLabel(agent)}: ${name}`,
         description: `${wins || 1} window(s) · ${state || 'detached'}`,
         session: name,
         agent,
@@ -6354,6 +7015,9 @@ class ClaudeTmuxView {
       if (await sessionBelongsToWorkspace(it.session)) {
         await this.withInputSuspended(it.agent, () => tmux(['kill-session', '-t', tmuxSessionTarget(it.session)]));
         this.invalidateSessionCache(it.agent);
+        const inst = this.instances.get(it.agent);
+        if (inst && inst.id !== inst.agentType) this.removeExtraInstance(it.agent);
+        else if (inst) { inst.tmuxTarget = null; inst.customLabel = null; }
       }
     }
     vscode.window.showInformationMessage(`Killed ${picked.length} tmux session(s).`);
@@ -6368,18 +7032,19 @@ class ClaudeTmuxView {
   // Agents with readable local transcripts (Claude) get the extension's picker;
   // the others hand off to their own resume mechanism — Codex's cwd-filtered
   // native picker, Antigravity's --continue.
-  async attachExisting(agent = this.activeAgent) {
+  async attachExisting(agent = this.activeAgent, { createNew = false } = {}) {
     const cwd = workspaceFolder();
     if (!cwd) {
       vscode.window.showWarningMessage('Open a folder before resuming an agent session.');
       return;
     }
-    const spec = AGENTS[agent];
+    const spec = agentSpec(agent);
     if (!spec) return;
+    const type = agentTypeOf(agent) || agent;
     // Resuming replaces the tmux session, which free mode must never do.
     if (spec.attachSession) {
       vscode.window.showInformationMessage(
-        `${spec.label} mirrors the existing tmux session "${spec.attachSession}". Resume it from inside that session.`
+        `${this.instanceLabel(agent)} mirrors the existing tmux session "${spec.attachSession}". Resume it from inside that session.`
       );
       return;
     }
@@ -6388,8 +7053,14 @@ class ClaudeTmuxView {
         vscode.window.showInformationMessage(`${spec.label} does not support resuming a previous session.`);
         return;
       }
-      if (agent === 'codex') await this.warnCodexRuleConflict();
-      await this.replaceSession(agent, spec.resumeLatest(launchArgs(agent), workspaceFolder()), 'Resume');
+      if (type === 'codex') await this.warnCodexRuleConflict();
+      if (createNew) {
+        const inst = await this.allocateNewInstance(type);
+        if (!inst) return;
+        await this.createSession(inst.id, spec.resumeLatest(launchArgs(type), workspaceFolder()));
+        return;
+      }
+      await this.replaceSession(agent, spec.resumeLatest(launchArgs(type), workspaceFolder()), 'Resume');
       return;
     }
     const sessions = await vscode.window.withProgress(
@@ -6413,7 +7084,7 @@ class ClaudeTmuxView {
       matchOnDetail: true,
     });
     if (!picked) return;
-    await this.startResumed(picked.sessionId, agent);
+    await this.startResumed(picked.sessionId, agent, { createNew });
   }
 
   async warnCodexRuleConflict() {
@@ -6440,7 +7111,7 @@ class ClaudeTmuxView {
     const cwd = workspaceFolder();
     if (!cwd || !id) return;
     const names = [`draft-${id}.md`, `handoff-${id}.md`, `ack-${id}`,
-      ...AGENT_IDS.map((agent) => `answer-${id}-${agent}.md`)];
+      ...this.instanceIds().map((agent) => `answer-${id}-${agent}.md`)];
     for (const name of names) {
       fs.promises.unlink(path.join(cwd, '.claude', 'agentmux', name)).catch(() => {});
     }
@@ -6454,7 +7125,7 @@ class ClaudeTmuxView {
       if (!fs.existsSync(dir)) return;
       const cutoff = Date.now() - 24 * 3600 * 1000;
       for (const f of fs.readdirSync(dir)) {
-        if (!/^(draft-|handoff-|ack-|answer-)/.test(f)) continue;
+        if (!/^(draft-|handoff-|ack-|answer-|paste-)/.test(f)) continue;
         const full = path.join(dir, f);
         try { if (fs.statSync(full).mtimeMs < cutoff) fs.unlinkSync(full); } catch { /* raced */ }
       }
@@ -6493,7 +7164,7 @@ class ClaudeTmuxView {
   requestFindings() {
     const last = this.lastCompletedHandoff;
     if (!last || this.handoff) return;
-    if (!this.agentState[last.target].present || !this.agentState[last.source].present) return;
+    if (!this.agentState[last.target]?.present || !this.agentState[last.source]?.present) return;
     this.prepareHandoff(last.target, { target: last.source, parentId: last.id, findings: true });
     if (this.handoff) {
       this.lastCompletedHandoff = null;
@@ -6502,7 +7173,7 @@ class ClaudeTmuxView {
   }
 
   prepareHandoff(source = this.activeAgent, opts = {}) {
-    if (!AGENTS[source] || !this.agentState[source].present) return;
+    if (!this.hasInstance(source) || !this.agentState[source]?.present) return;
     if (this.handoff) {
       vscode.window.showInformationMessage('A handoff is already in progress.');
       return;
@@ -6512,13 +7183,13 @@ class ClaudeTmuxView {
       return;
     }
     if (this.writerAgent && this.writerAgent !== source) {
-      vscode.window.showInformationMessage(`Pair Mode writer is ${AGENTS[this.writerAgent].label}. Switch to that tab to hand off.`);
+      vscode.window.showInformationMessage(`Pair Mode writer is ${this.instanceLabel(this.writerAgent)}. Switch to that tab to hand off.`);
       return;
     }
     // With more than two agents the peer is a real choice: offer every other
-    // agent, running ones first, and let the details step confirm it.
+    // instance, running ones first, and let the details step confirm it.
     const candidates = this.handoffCandidates(source);
-    const target = opts.target && AGENTS[opts.target] && opts.target !== source
+    const target = opts.target && this.hasInstance(opts.target) && opts.target !== source
       ? opts.target
       : candidates[0];
     if (!target) {
@@ -6531,7 +7202,7 @@ class ClaudeTmuxView {
       ackToken: crypto.randomBytes(12).toString('hex'),
       findings: !!opts.findings,
       parentId: opts.parentId || undefined,
-      lockedTarget: !!(opts.target && AGENTS[opts.target]), // findings round-trip
+      lockedTarget: !!(opts.target && this.hasInstance(opts.target)), // findings round-trip
     };
     this.postAgents();
     if (this.view) this.view.webview.postMessage({
@@ -6540,13 +7211,13 @@ class ClaudeTmuxView {
     });
   }
 
-  // Handoff peers for `source`: present agents first (the realistic targets),
-  // then the rest, so a handoff can still start one that is not running yet.
+  // Handoff peers for `source`: present instances first (including sibling
+  // instances of the same CLI), then non-running base agent types.
   handoffCandidates(source) {
-    const others = AGENT_IDS.filter((agent) => agent !== source);
+    const others = this.instanceIds().filter((agent) => agent !== source);
     return [
-      ...others.filter((agent) => this.agentState[agent].present),
-      ...others.filter((agent) => !this.agentState[agent].present),
+      ...others.filter((agent) => this.agentState[agent]?.present),
+      ...others.filter((agent) => !this.agentState[agent]?.present),
     ];
   }
 
@@ -6583,7 +7254,7 @@ class ClaudeTmuxView {
     }
     // The details step may have re-pointed the handoff at another agent.
     if (!transaction.lockedTarget && message.target && message.target !== transaction.target) {
-      if (!AGENTS[message.target] || message.target === transaction.source) {
+      if (!this.hasInstance(message.target) || message.target === transaction.source) {
         return this.returnHandoffToDetails(transaction, 'Pick a valid agent to hand off to.');
       }
       transaction.target = message.target;
@@ -6596,36 +7267,40 @@ class ClaudeTmuxView {
     });
 
     const { source, target, id } = transaction;
-    if (!this.agentState[source].present || ['working', 'needs-input'].includes(this.agentState[source].status)) {
-      return this.returnHandoffToDetails(transaction, `${AGENTS[source].label} must be back at its prompt before creating the handoff.`);
+    const sourceLabel = this.instanceLabel(source);
+    const targetLabel = this.instanceLabel(target);
+    if (!this.agentState[source]?.present || ['working', 'needs-input'].includes(this.agentState[source].status)) {
+      return this.returnHandoffToDetails(transaction, `${sourceLabel} must be back at its prompt before creating the handoff.`);
     }
-    if (!this.agentState[target].present) {
+    if (!this.agentState[target]?.present) {
       const choice = await vscode.window.showInformationMessage(
-        `Start ${AGENTS[target].label} before preparing the handoff?`,
+        `Start ${targetLabel} before preparing the handoff?`,
         { modal: true }, 'Start and continue'
       );
       if (this.handoff !== transaction) return;
       if (choice !== 'Start and continue') {
-        return this.returnHandoffToDetails(transaction, `Start ${AGENTS[target].label} to create this handoff.`);
+        return this.returnHandoffToDetails(transaction, `Start ${targetLabel} to create this handoff.`);
       }
       await this.startSession(target);
       if (this.handoff !== transaction) return;
-      if (!this.agentState[target].present) {
-        return this.returnHandoffToDetails(transaction, `${AGENTS[target].label} could not be started.`);
+      if (!this.agentState[target]?.present) {
+        return this.returnHandoffToDetails(transaction, `${targetLabel} could not be started.`);
       }
       this.switchAgent(source);
     }
     if (['working', 'needs-input'].includes(this.agentState[target].status)) {
-      return this.returnHandoffToDetails(transaction, `${AGENTS[target].label} must be back at its prompt before creating the handoff.`);
+      return this.returnHandoffToDetails(transaction, `${targetLabel} must be back at its prompt before creating the handoff.`);
     }
 
     const cwd = normalizedWorkspace();
-    const sourceName = this.cachedReadySession(source, cwd) || await sessionName(source);
+    const sourceName = this.cachedReadySession(source, cwd) || await this.sessionNameForInstance(source);
     transaction.phase = 'drafting';
     this.postAgents();
     const draftFile = this.channelFile(`draft-${id}.md`);
     if (draftFile) fs.promises.unlink(draftFile).catch(() => {});
-    const prompt = (transaction.findings ? findingsPrompt : sourceHandoffPrompt)(source, target, id, transaction.details);
+    const prompt = (transaction.findings ? findingsPrompt : sourceHandoffPrompt)(
+      source, target, id, transaction.details, sourceLabel, targetLabel
+    );
     let sourceReady = false;
     const requested = await this.withInputSuspended(source, async () => {
       const sourceInfo = await agentSessionInfo(source, sourceName);
@@ -6641,12 +7316,12 @@ class ClaudeTmuxView {
         && (await this.sendInputData(source, '\r', cwd, false)).ok;
     }, true);
     if (!sourceReady) {
-      return this.returnHandoffToDetails(transaction, `${AGENTS[source].label} must be running and back at its prompt before creating the handoff.`);
+      return this.returnHandoffToDetails(transaction, `${sourceLabel} must be running and back at its prompt before creating the handoff.`);
     }
     if (!requested) {
       this.handoff = null;
       this.postAgents();
-      if (this.view) this.view.webview.postMessage({ type: 'handoffDraftError', id, error: `Could not ask ${AGENTS[source].label} to prepare the handoff.` });
+      if (this.view) this.view.webview.postMessage({ type: 'handoffDraftError', id, error: `Could not ask ${sourceLabel} to prepare the handoff.` });
       return;
     }
     this.agentState[source].lastActivity = Date.now();
@@ -6656,7 +7331,7 @@ class ClaudeTmuxView {
     if (!authored) {
       this.handoff = null;
       this.postAgents();
-      if (this.view) this.view.webview.postMessage({ type: 'handoffDraftError', id, error: `${AGENTS[source].label} did not return a complete handoff block.` });
+      if (this.view) this.view.webview.postMessage({ type: 'handoffDraftError', id, error: `${sourceLabel} did not return a complete handoff block.` });
       return;
     }
 
@@ -6684,10 +7359,10 @@ class ClaudeTmuxView {
       try { todoText = fs.readFileSync(path.join(cwd, todoFile), 'utf8').slice(0, 2000).trim(); } catch { /* absent */ }
     }
     const resumePointers = [];
-    for (const agent of AGENT_IDS) {
+    for (const agent of this.instanceIds()) {
       const file = this.tails[agent]?.file;
       if (!file) continue; // no readable transcript for this CLI
-      resumePointers.push(`${AGENTS[agent].label} ${path.basename(file, '.jsonl').replace(/^rollout-/, '')}`);
+      resumePointers.push(`${this.instanceLabel(agent)} ${path.basename(file, '.jsonl').replace(/^rollout-/, '')}`);
     }
     transaction.repository = {
       branch: branch.ok && branch.out.trim() ? branch.out.trim() : '(unavailable)',
@@ -6742,11 +7417,13 @@ class ClaudeTmuxView {
       reviewOnly: 'Review only: inspect changes and run read-only checks, then report concrete findings. Do not modify files.',
       reviewFix: 'Review & Fix: inspect changes, run relevant tests, fix confirmed issues without undoing valid work, and verify the result.',
     }[mode];
+    const srcLabel = this.instanceLabel(transaction.source);
+    const dstLabel = this.instanceLabel(transaction.target);
     return [
-      `Handoff from ${AGENTS[transaction.source].label} to ${AGENTS[transaction.target].label}.`,
+      `Handoff from ${srcLabel} to ${dstLabel}.`,
       `Transaction ID: ${transaction.id}`,
       '',
-      `Briefing authored by ${AGENTS[transaction.source].label} specifically for ${AGENTS[transaction.target].label}:`,
+      `Briefing authored by ${srcLabel} specifically for ${dstLabel}:`,
       transaction.authored,
       ...(details.trim() ? [
         '',
@@ -6815,7 +7492,9 @@ class ClaudeTmuxView {
     transaction.previewMode = mode;
     this.postAgents();
     const cwd = normalizedWorkspace();
-    const targetName = this.cachedReadySession(target, cwd) || await sessionName(target);
+    const targetName = this.cachedReadySession(target, cwd) || await this.sessionNameForInstance(target);
+    const sourceLabel = this.instanceLabel(source);
+    const targetLabel = this.instanceLabel(target);
     // Preferred delivery: the briefing goes into the .claude/agentmux channel
     // and only a short pointer is pasted into the TUI — no capture-window or
     // giant-paste limits. Falls back to pasting the full text.
@@ -6831,7 +7510,7 @@ class ClaudeTmuxView {
     }
     const payload = transaction.usedFile
       ? [
-          `AgentMux handoff from ${AGENTS[source].label} to ${AGENTS[target].label}.`,
+          `AgentMux handoff from ${sourceLabel} to ${targetLabel}.`,
           `Read the workspace file .claude/agentmux/handoff-${id}.md now and follow it completely,`,
           'including its acknowledgement step, before doing anything else.',
         ].join('\n')
@@ -6851,12 +7530,12 @@ class ClaudeTmuxView {
       transaction.phase = 'review';
       this.postAgents();
       this.pollPresence(true);
-      return this.postHandoffResult(false, `${AGENTS[target].label} is no longer running in this workspace tmux.`);
+      return this.postHandoffResult(false, `${targetLabel} is no longer running in this workspace tmux.`);
     }
     if (!sent) {
       transaction.phase = 'review';
       this.postAgents();
-      return this.postHandoffResult(false, `The handoff could not be delivered to ${AGENTS[target].label}. Your edited text is still available.`);
+      return this.postHandoffResult(false, `The handoff could not be delivered to ${targetLabel}. Your edited text is still available.`);
     }
     transaction.phase = 'awaitingAck';
     transaction.targetName = targetName;
@@ -6909,7 +7588,7 @@ class ClaudeTmuxView {
           this.postAgents();
           if (this.view) this.view.webview.postMessage({
             type: 'handoffManualError', id: transaction.id, stale: true,
-            error: `${AGENTS[transaction.target].label}'s tmux session changed. Prepare a fresh handoff.`,
+            error: `${this.instanceLabel(transaction.target)}'s tmux session changed. Prepare a fresh handoff.`,
           });
         }
         return;
@@ -6928,13 +7607,13 @@ class ClaudeTmuxView {
     const transaction = this.handoff;
     if (!transaction || transaction.id !== id || transaction.phase !== 'ackTimeout') return;
     const cwd = normalizedWorkspace();
-    const targetName = transaction.targetName || this.cachedReadySession(transaction.target, cwd) || await sessionName(transaction.target);
+    const targetName = transaction.targetName || this.cachedReadySession(transaction.target, cwd) || await this.sessionNameForInstance(transaction.target);
     const info = await agentSessionInfo(transaction.target, targetName);
     if (this.handoff !== transaction || transaction.phase !== 'ackTimeout') return;
     if (!info.ready) {
       if (this.view) this.view.webview.postMessage({
         type: 'handoffManualError', id,
-        error: `${AGENTS[transaction.target].label} is no longer running in this workspace.`,
+        error: `${this.instanceLabel(transaction.target)} is no longer running in this workspace.`,
       });
       return;
     }
@@ -6943,7 +7622,7 @@ class ClaudeTmuxView {
       this.postAgents();
       if (this.view) this.view.webview.postMessage({
         type: 'handoffManualError', id, stale: true,
-        error: `${AGENTS[transaction.target].label}'s tmux session changed. Prepare a fresh handoff.`,
+        error: `${this.instanceLabel(transaction.target)}'s tmux session changed. Prepare a fresh handoff.`,
       });
       return;
     }
@@ -6965,7 +7644,7 @@ class ClaudeTmuxView {
     this.postAgents();
     this.postHandoffResult(true);
     vscode.window.showInformationMessage(
-      `AgentMux: ${AGENTS[transaction.target].label} accepted the handoff${manual ? ' (manually confirmed)' : ''}.`
+      `AgentMux: ${this.instanceLabel(transaction.target)} accepted the handoff${manual ? ' (manually confirmed)' : ''}.`
     );
   }
 
@@ -7103,7 +7782,7 @@ class ClaudeTmuxView {
   // in a session you started yourself may not be an agent at all. Handoffs stay
   // available to it — those pick a target explicitly.
   arbiterParticipants() {
-    return AGENT_IDS.filter((agent) => this.agentState[agent].present && !AGENTS[agent].attachSession);
+    return this.presentAgents().filter((agent) => !agentSpec(agent)?.attachSession);
   }
 
   prepareArbiter() {
@@ -7163,7 +7842,7 @@ class ClaudeTmuxView {
     this.postAgents();
     const cwd = normalizedWorkspace();
     const deliver = async (agent) => {
-      const name = this.cachedReadySession(agent, cwd) || await sessionName(agent);
+      const name = this.cachedReadySession(agent, cwd) || await this.sessionNameForInstance(agent);
       const prompt = this.arbiterPrompt(agent, arb.id, question);
       const answerFile = this.channelFile(`answer-${arb.id}-${agent}.md`);
       if (answerFile) fs.promises.unlink(answerFile).catch(() => {});
@@ -7183,7 +7862,7 @@ class ClaudeTmuxView {
       }
       return ok ? name : null;
     };
-    const participants = (arb.participants || []).filter((agent) => AGENTS[agent]);
+    const participants = (arb.participants || []).filter((agent) => this.hasInstance(agent));
     const names = await Promise.all(participants.map((agent) => deliver(agent)));
     if (this.arbiter !== arb) return;
     if (names.some((name) => !name)) {
@@ -7219,9 +7898,11 @@ class ClaudeTmuxView {
     arb.answers = answers;
     this.postAgents();
     if (this.view) {
+      const trimmedAnswers = {};
+      for (const agent of participants) trimmedAnswers[agent] = answers[agent] ? answers[agent].slice(0, 20000) : null;
       this.view.webview.postMessage({
         type: 'arbiterVerdict', id: arb.id, question, participants,
-        answers: byAgent((agent) => (answers[agent] ? answers[agent].slice(0, 20000) : null)),
+        answers: trimmedAnswers,
       });
     }
   }
@@ -7230,7 +7911,7 @@ class ClaudeTmuxView {
     const arb = this.arbiter;
     if (!arb || arb.id !== message.id || arb.phase !== 'verdict') return;
     const winner = message.winner;
-    if (!AGENTS[winner] || !arb.answers?.[winner]) return;
+    if (!this.hasInstance(winner) || !arb.answers?.[winner]) return;
     this.writerAgent = winner;
     this.context.workspaceState.update('claudeTmux.pairWriter', winner);
     this.eventLog.append({ type: 'arbiter', id: arb.id, phase: 'decided', winner });
@@ -7240,7 +7921,7 @@ class ClaudeTmuxView {
     this.switchAgent(winner);
     this.postAgents();
     if (this.view) this.view.webview.postMessage({ type: 'arbiterDone', id: arb.id, winner });
-    vscode.window.showInformationMessage(`AgentMux: ${AGENTS[winner].label} won the arbiter round and is now the Pair Mode writer.`);
+    vscode.window.showInformationMessage(`AgentMux: ${this.instanceLabel(winner)} won the arbiter round and is now the Pair Mode writer.`);
   }
 
   cancelArbiter(id) {
@@ -7314,15 +7995,15 @@ class ClaudeTmuxView {
     // narrow to say anything useful.
     const tabsHtml = roster.map((a) => `
       <button id="tab-${esc(a.id)}" class="agent-tab hidden" role="tab" data-agent="${esc(a.id)}" aria-selected="false" aria-controls="screen" style="--agent-accent: ${esc(accentChannels(a.accent))}">
-        <span class="agent-mark" aria-hidden="true">${esc(a.mark)}</span><span class="agent-label">${esc(a.label)}</span><span class="writer-mark" aria-hidden="true">◆</span><span class="agent-state" aria-hidden="true"></span>
+        <span class="agent-mark" aria-hidden="true">${esc(a.mark)}</span><span class="agent-label">${esc(a.label)}</span><span class="writer-mark" aria-hidden="true">◆</span><span class="agent-state" aria-hidden="true"></span><span class="tab-close" role="button" tabindex="-1" title="Kill session" aria-label="Kill ${esc(a.label)}">×</span>
       </button>`).join('');
     // The same accent leads every entry that names an agent, so the launcher
     // and the tabs teach the same colour.
     const swatch = (a) => `<i class="agent-swatch" aria-hidden="true" style="--agent-accent: ${esc(accentChannels(a.accent))}"></i>`;
     const launchMenuHtml = roster.filter((a) => a.canStart).map((a) => `
-        <button role="menuitem" data-action="start" data-agent="${esc(a.id)}">${swatch(a)}Start ${esc(a.label)}</button>`
+        <button role="menuitem" data-action="startNew" data-agent="${esc(a.id)}" data-kind="start">${swatch(a)}<span class="launch-item-label">Start ${esc(a.label)}</span><span class="launch-count hidden"></span></button>`
       + (a.canList || a.canResumeLatest
-        ? `\n        <button role="menuitem" data-action="attach" data-agent="${esc(a.id)}">${swatch(a)}Resume ${esc(a.label)}…</button>`
+        ? `\n        <button role="menuitem" data-action="attach" data-agent="${esc(a.id)}" data-create-new="1" data-kind="resume">${swatch(a)}<span class="launch-item-label">Resume ${esc(a.label)}…</span></button>`
         : '')).join('');
     // Free mode belongs in this menu, not only in the command palette: "add a
     // tab for a tmux session I already have" is the same intent as "start an
@@ -7352,8 +8033,8 @@ class ClaudeTmuxView {
 </head>
 <body>
   <div id="app" data-cursor="${cursorStyle}" data-links="${flag('fileLinks')}" data-palette="${palette}" data-agents="${esc(JSON.stringify(roster))}">
-    <div id="agent-tabs" role="tablist" aria-label="Tmux agent">${tabsHtml}
-      <button id="tab-add" class="tab-add" type="button" aria-label="Start an agent, or mirror a tmux session" title="Start an agent, or mirror a tmux session" aria-expanded="false" aria-controls="agent-launch-menu">＋</button>
+    <div id="agent-tabs" role="tablist" aria-label="Tmux agent"><div id="tab-list" class="tab-list">${tabsHtml}</div>
+      <button id="tab-add" class="tab-add" type="button" aria-label="Start an agent, or mirror a tmux session" title="Start an agent instance, or mirror a tmux session" aria-expanded="false" aria-controls="agent-launch-menu">＋</button>
       <div id="agent-launch-menu" class="launch-menu hidden" role="menu">${launchMenuHtml}${freeMenuHtml}
       </div>
     </div>
@@ -7483,8 +8164,14 @@ function activate(context) {
     vscode.commands.registerCommand('claudeTmux.handoff', () => provider.prepareHandoff(provider.activeAgent)),
     vscode.commands.registerCommand('claudeTmux.focusAgent', async (agent) => {
       await vscode.commands.executeCommand('claudeTmux.view.focus');
-      if (AGENTS[agent]) provider.switchAgent(agent);
+      if (provider.hasInstance(agent)) provider.switchAgent(agent);
     }),
+    vscode.commands.registerCommand('claudeTmux.newInstance', (agentType) => (
+      typeof agentType === 'string' && AGENTS[agentType]
+        ? provider.startNewSession(agentType)
+        : provider.promptNewInstance()
+    )),
+    vscode.commands.registerCommand('claudeTmux.renameInstance', (id) => provider.renameInstance(typeof id === 'string' ? id : undefined)),
     // The status bar already says which agent wants you; clicking it should
     // take you there rather than to whatever is merely next in the roster.
     vscode.commands.registerCommand('claudeTmux.statusBarCycle', async () => {
@@ -7540,9 +8227,9 @@ function activate(context) {
       if (provider.handoff && provider.view) {
         provider.view.webview.postMessage({ type: 'handoffCancelled' });
       }
-      for (const agent of Object.keys(AGENTS)) provider.agentState[agent] = provider.newAgentState();
       provider.resetInputQueues();
-      provider.invalidateSessionCache();
+      provider.initInstances();
+      provider.activeAgent = AGENT_IDS[0] || 'claude';
       provider.writerAgent = null;
       provider.handoff = null;
       provider.context.workspaceState.update('claudeTmux.pairWriter', undefined);

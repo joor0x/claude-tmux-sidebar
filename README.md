@@ -12,15 +12,15 @@ side-bar view.
 
 The extension is deliberately workspace-scoped:
 
-- the Claude tab controls only `tmux_claude_<folder>`;
-- the Codex tab controls only `tmux_codex_<folder>`;
-- the OpenCode tab controls only `tmux_opencode_<folder>`;
-- the Hermes tab controls only `tmux_hermes_<folder>`;
-- the pi tab controls only `tmux_pi_<folder>`;
-- the Antigravity tab controls only `tmux_agy_<folder>`;
-- the Devin tab controls only `tmux_devin_<folder>`;
+- each CLI uses its own workspace-scoped tmux prefix (`tmux_claude_<folder>`,
+  `tmux_codex_<folder>`, `tmux_opencode_<folder>`, `tmux_hermes_<folder>`,
+  `tmux_pi_<folder>`, `tmux_agy_<folder>`, `tmux_devin_<folder>`);
+- you can launch **multiple simultaneous instances** of the same CLI (for
+  example 3 Claude sessions and 2 Codex sessions): slot 1 keeps the classic
+  `<prefix><folder>` name for full backward compatibility, and additional
+  instances receive unique `<prefix><folder>__<n>` names (`__2`, `__3`, …);
 - every existing session is accepted only when its tmux `session_path` matches
-  the current VS Code workspace root;
+  the current VS Code / VSCodium workspace root;
 - projects with the same folder name receive a stable path hash when needed,
   so one project can never attach to another project's tmux session.
 
@@ -52,13 +52,19 @@ It mirrors the selected tmux pane instead of opening another VS Code terminal:
 - a tab appears only while that workspace's matching tmux session exists, and
   only for agents whose CLI is installed; tabs carry live state dots with zero-cost
   GPU compositor animations;
-- the `+` menu starts or resumes an absent agent (past conversations are listed
-  per workspace for Claude, Codex, OpenCode, Hermes, pi and Devin);
+- the `＋` menu launches or resumes **N simultaneous instances** of any
+  configured CLI (past conversations are listed per workspace for Claude, Codex,
+  OpenCode, Hermes, pi and Devin, and resuming from `＋` opens in a fresh tab
+  without replacing running instances);
 - each tab carries its agent's colour on the underline it already had, and swaps
   its label for a two-glyph mark once the side bar is too narrow to show one;
 - `Shift+Enter` breaks the line instead of submitting (each agent's encoding was
   measured in a live pane; no `~/.tmux.conf` change is needed);
 - `Cmd/Ctrl+click` a `path/file.js:42` in agent output to open it in the editor;
+- `Ctrl/Cmd+V` pastes clipboard images directly into the active agent (saved to
+  the gitignored `.claude/agentmux/` directory on the tmux host — works over
+  Remote-SSH too — and bracketed-pasted as a path), and dragging images/files
+  from the OS or File Explorer drops their paths straight into the prompt;
 - `Alt+Up` recalls previously submitted prompts (reconstructed locally from
   your keystrokes, never from agent output);
 - mouse wheel, scrollbar and `Shift+PageUp` / `Shift+PageDown` navigate history;
@@ -99,27 +105,43 @@ From this repository:
 ```bash
 npm run check
 npm run package
-code --install-extension claude-tmux-sidebar-0.16.4.vsix --force
 ```
 
-Alternatively use VS Code: **Extensions → … → Install from VSIX…**, select the
-generated file, then run **Developer: Reload Window**.
+Install the generated `claude-tmux-sidebar-0.16.6.vsix` from a shell:
+
+```bash
+# VS Code
+code --install-extension claude-tmux-sidebar-0.16.6.vsix --force
+
+# VSCodium
+codium --install-extension claude-tmux-sidebar-0.16.6.vsix --force
+```
+
+Alternatively use the UI in VS Code or VSCodium: **Extensions → … → Install from
+VSIX…**, select `claude-tmux-sidebar-0.16.6.vsix`, then run **Developer: Reload
+Window**.
 
 For Remote-SSH, install the VSIX in the remote extension host from the connected
 window. `tmux` and the CLI of every agent you enable must be available on that
 same remote host.
 
-The **AgentMux** icon appears in the Activity Bar. You can drag its view to the
-Secondary Side Bar; VS Code remembers the layout.
+The **AgentMux** tab appears by default in the bottom **Panel** alongside
+**Terminal**. You can also drag its view to the Primary or Secondary Side Bar;
+VS Code / VSCodium remembers the layout.
 
 ## Daily workflow
 
-1. Open a project folder in VS Code.
+1. Open a project folder in VS Code or VSCodium.
 2. Open **AgentMux**. If no agent is running, choose one from the central
-   launcher. Use `+` later to add the others.
+   launcher. Use `＋` later to launch additional agents — or multiple simultaneous
+   instances of the same CLI (e.g. `Claude 1`, `Claude 2`, `Codex 1`, `Codex 2`,
+   backed by unique `<prefix><folder>__<n>` tmux sessions).
 3. Start or resume:
    - each agent lists its own past conversations for this folder, when its CLI
      exposes them (Claude, Codex, OpenCode, Hermes, pi, Devin);
+   - double-click a tab (or run **AgentMux: Rename active agent instance…**) to
+     set a custom label persisted in tmux (`@agentmux_label`), and click `×` on a
+     tab to kill only that instance.
 4. Click the mirror and type. Switch visible tabs whenever you want; every tmux
    session continues running independently.
 5. Scroll with the wheel or scrollbar. Use `Shift+PageUp/PageDown` from the
@@ -134,6 +156,46 @@ The toolbar actions always target the selected tab:
 | Hand off | Open the editable Pair Mode handoff to another agent. |
 | Kill | Kill only the selected agent's workspace session. |
 | Manage | List this workspace's agent tmux sessions. |
+
+## Multiple instances of the same CLI
+
+You are no longer limited to one tab per CLI:
+
+- **Launch N instances**: click `＋` in the tab bar (or run **AgentMux: Start a
+  new agent instance…**) to spawn additional tabs for any built-in or custom
+  launch-mode CLI (`Claude 1`, `Claude 2`, `Codex 1`, `Codex 2`, …). The `＋`
+  menu stays available even while instances are running and displays the active
+  instance count next to each CLI.
+- **Collision-free tmux sessions**: each instance owns a distinct tmux session
+  (`<prefix><folder>` for slot 1, `<prefix><folder>__2`, `<prefix><folder>__3`,
+  … for extra slots, path-hashed automatically if another workspace already uses
+  the name) and stamps `@agentmux_agent_type`, `@agentmux_instance` and
+  `@agentmux_label` on its session.
+- **Automatic discovery on startup**: if multiple tmux sessions of the same CLI
+  already exist for the open workspace, AgentMux discovers and lists all of them
+  automatically when the view opens.
+- **Independent lifecycle & editable labels**: hover a tab and click `×` (or use
+  **Kill** / **Manage**) to destroy only that instance's tmux session without
+  affecting siblings. Double-click any tab (or run **AgentMux: Rename active
+  agent instance…**) to give it a custom label persisted in tmux
+  (`@agentmux_label`).
+- **Works across all features**: Pair Mode handoffs, Arbiter rounds, Git
+  worktree isolation (`.agentmux/worktrees/<instanceId>`), per-session
+  transcript telemetry, the `agentmux` CLI and MCP tools all address instances
+  by their unique ID (`claude`, `claude-2`, `codex-2`, …).
+
+## Pasting & dropping images
+
+- **Clipboard image paste (`Ctrl/Cmd+V`)**: paste screenshots or copied images
+  (PNG, JPEG, GIF, WebP, BMP, TIFF, SVG — up to 10 MB) straight into the mirror.
+  AgentMux writes the image to the gitignored `.claude/agentmux/paste-*.<ext>`
+  directory on the tmux host (so it works both locally, under workspace
+  sandboxes and over Remote-SSH) and delivers its path via bracketed paste so
+  Claude Code, Codex, OpenCode, etc. attach it immediately. Pasted images older
+  than 24 hours are cleaned up automatically.
+- **Drag and drop**: drag images from your desktop/browser or files from the
+  VS Code / VSCodium File Explorer directly onto the mirror to insert their
+  host paths into the active prompt.
 
 ## Pair Mode
 

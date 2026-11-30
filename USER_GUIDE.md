@@ -10,15 +10,21 @@ npm run check
 npm run package
 ```
 
-Install `claude-tmux-sidebar-0.16.4.vsix` from **Extensions → … → Install from
-VSIX…**, then reload VS Code. From a shell you can instead run:
+Install `claude-tmux-sidebar-0.16.6.vsix` from **Extensions → … → Install from
+VSIX…** in VS Code or VSCodium, then run **Developer: Reload Window**. From a
+shell you can instead run:
 
 ```bash
-code --install-extension claude-tmux-sidebar-0.16.4.vsix --force
+# VS Code
+code --install-extension claude-tmux-sidebar-0.16.6.vsix --force
+
+# VSCodium
+codium --install-extension claude-tmux-sidebar-0.16.6.vsix --force
 ```
 
-With Remote-SSH, perform the install from the connected VS Code window so the
-extension runs beside the remote `tmux` and the CLIs of the agents you enable.
+With Remote-SSH, perform the install from the connected VS Code / VSCodium
+window so the extension runs beside the remote `tmux` and the CLIs of the agents
+you enable.
 
 Hermes and pi are hidden by default; add them (or any other built-in) to
 `claudeTmux.enabledAgents` and reload to show their tabs. Free-mode agents from
@@ -26,10 +32,14 @@ Hermes and pi are hidden by default; add them (or any other built-in) to
 
 ## Use the agents
 
-Open a folder, then open the **AgentMux** Activity Bar view. Tabs are not
+Open a folder, then open the **AgentMux** tab in the bottom **Panel** (next to
+**Terminal**, or drag it to a Side Bar if you prefer). Tabs are not
 placeholders: each one appears only after the matching tmux session has been
-detected for this workspace. Use the initial launcher or `+` to start an absent
-agent.
+detected for this workspace. Use the initial launcher or `＋` to start an agent
+— or to launch multiple simultaneous instances of the same CLI (e.g. `Claude 1`,
+`Claude 2`, `Codex 1`, `Codex 2`, stored as unique `<prefix><folder>__<n>` tmux
+sessions and automatically rediscovered on startup). Double-click any tab to
+rename it, or click `×` on hover to kill only that instance.
 
 ### Claude tab
 
@@ -91,6 +101,18 @@ agent.
 
 Clicking the other tab changes only the mirror target. It does not stop, detach
 or restart either agent. The last selected tab is restored after reload.
+
+### Pasting and dropping images
+
+- **Clipboard paste (`Ctrl+V` / `Cmd+V`)**: when the clipboard holds an image
+  (e.g. a screenshot), AgentMux saves it as a temporary gitignored file under
+  `.claude/agentmux/paste-*.png` on the tmux host (including over Remote-SSH)
+  and delivers its path via bracketed paste so Claude Code, Codex, OpenCode,
+  etc. attach it directly. Pasted images older than 24 hours are swept
+  automatically.
+- **Drag and drop**: drag an image from your desktop/browser or any file from
+  the VS Code / VSCodium File Explorer onto the terminal mirror to attach its
+  path.
 
 ## Pair Mode: exact workflow
 

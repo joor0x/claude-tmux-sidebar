@@ -88,7 +88,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        agent: { type: 'string', description: 'Agent ID (claude, codex, opencode, hermes, pi, antigravity, devin)' },
+        agent: { type: 'string', description: 'Agent instance ID as returned by list_agents (e.g. claude, claude-2, codex, codex-2, opencode, devin)' },
       },
       required: ['agent'],
     },
@@ -111,7 +111,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        agent: { type: 'string', description: 'Target agent ID (e.g. codex, pi, claude, devin)' },
+        agent: { type: 'string', description: 'Target agent instance ID as returned by list_agents (e.g. claude, claude-2, codex, pi, devin)' },
         prompt: { type: 'string', description: 'The prompt text to send' },
         wait: { type: 'boolean', description: 'Wait until the agent finishes processing (default: true)' },
         until: { type: 'string', description: "Target state to wait for ('done' or 'blocked'; default: 'done')" },
