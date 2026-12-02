@@ -531,6 +531,7 @@ settings.
 |---|---|---|
 | `claudeTmux.refreshMs` | `120` | Mirror refresh interval in milliseconds. |
 | `claudeTmux.claudeArgs` | `--dangerously-skip-permissions --ide` | Arguments used for Claude start/resume. |
+| `claudeTmux.ideAutoConnect` | `true` | Keep Claude sessions connected to this window's IDE (needs the Claude Code extension): launches wait for the window's IDE lock, and a session left disconnected by a window reload or editor restart gets `/ide` run in it once it is idle with an empty prompt. |
 | `claudeTmux.codexArgs` | `--no-alt-screen` | Arguments used for Codex start/resume; the default preserves scrollback. |
 | `claudeTmux.codexFullAccess` | `true` | Add Codex's approval/sandbox bypass flag. Disable for untrusted repositories. |
 | `claudeTmux.codexHooks` | `true` | Pass Codex's native lifecycle hooks at launch (working / needs input / done as ground truth). Codex asks once to trust them. Needs Codex 0.147+. |

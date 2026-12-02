@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Claude sessions stay connected to the IDE** (`claudeTmux.ideAutoConnect`, on by default; needs the Claude Code extension in the window). `--ide` and `autoConnectIde` only look for an IDE once, when `claude` starts, so two cases used to leave a tab unconnected:
+  - **A launch that ran before the window's IDE was ready.** A window that is still opening restores its sessions straight away. The first Claude launch after activation now waits up to 6 s for this window's `~/.claude/ide/<port>.lock` to appear.
+  - **A session that outlived its IDE.** A window reload or editor restart brings the IDE back on a new port. Every 5 s AgentMux reads the lock directory; when this window's port changes, it checks each Claude session against the OS socket table (`ss`, falling back to `lsof`) to see whether it is really connected. A disconnected session gets `/ide` typed into it, and AgentMux moves the picker's highlight onto this IDE and confirms it. This happens only while the session is idle or done, with an empty prompt (the dim example suggestion doesn't count), no keystroke in the last 5 s, and no handoff or arbiter in flight. A picker that doesn't look as expected (no row for this IDE, or two windows with the same name covering the folder) is cancelled with Escape and left to you. Results are logged to the AgentMux output channel.
+
 ## 0.16.6
 
 A memory-footprint pass and small UI flow polish — no new features.

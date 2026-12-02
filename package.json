@@ -364,6 +364,11 @@
           "default": "--dangerously-skip-permissions --ide",
           "description": "Arguments passed to `claude` when starting or resuming a session."
         },
+        "claudeTmux.ideAutoConnect": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Keep Claude sessions connected to this window's IDE (requires the Claude Code extension). Launches wait for the window's IDE to be ready, and a session left disconnected by a window reload or editor restart is reconnected by running `/ide` in it, only while it is idle with an empty prompt."
+        },
         "claudeTmux.codexArgs": {
           "type": "string",
           "default": "--no-alt-screen",

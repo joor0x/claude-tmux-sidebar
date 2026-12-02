@@ -15,6 +15,7 @@ let heldSendCallback = null;
 let hangNextCapture = false;
 let heldCaptureCallback = null;
 let captureOutput = 'terminal frame\n';
+let captureResponder = null; // (args) => frame, for multi-step screen flows
 let opencodeSessionsJson = null;
 let hermesSessionsTable = null;
 let devinSessionsJson = null;
@@ -131,6 +132,7 @@ function execFile(command, args, options, callback) {
       heldCaptureCallback = callback;
       return;
     }
+    if (captureResponder) return callback(null, captureResponder(args), '');
     const fused = args.includes(';');
     return callback(null, captureOutput + (fused ? '\x1f2,3,80,24,1700000000,240,0\n' : ''), '');
   }
@@ -194,7 +196,7 @@ const vscode = {
 };
 
 const source = fs.readFileSync(path.join(root, 'extension.js'), 'utf8')
-  + '\nmodule.exports.__test = { ClaudeTmuxView, sessionName, accentChannels, derivedAccent, derivedMark, decodeEscapes, AGENT_DETECTION, paneIdentity, identityMatches, STATE_HOOK_SCRIPT, setStateHookDir, codexHookArgs, tomlString, listPiSessions, piSessionDir, piExtensionPath, ensurePiExtension, removePiExtension, PI_EXTENSION, customAgentSpecs, registerCustomAgents, freeAgentId, mirroredSessionNames, baseSessionName, baseSessionNameForInstance, parseInstanceId, agentTypeOf, agentSpec, formatInstanceId, matchSessionToAgentType, formatTerminalPath, uriToHostPath, setMirrorStore, mirroredAgentEntries, codexLaunchArgs, CODEX_CLAUDE_RULES, agentSessionInfo, extractMarkedBlock, sourceHandoffPrompt, findingsPrompt, splitFusedCapture, diffFrameLines, TmuxControlClient, listCodexSessions, readFirstJsonLine, TranscriptTail, listSessions, AGENTS, AGENT_IDS, BUILTIN_AGENTS, BUILTIN_AGENT_IDS, DEFAULT_ENABLED_AGENTS, normalizedEnabledAgents, rebuildAgentRegistry, enabledAgentsChanged, launchArgs, paneLooksLikeAgent, listOpencodeSessions, listHermesSessions, listDevinSessions, devinLaunchArgs, hermesProfileSlug, hermesProfileHome, ensureHermesProfile, launchEnvPrefix, detectionRules, detectState, detectionContext, isRuleLine, explainDetection, DETECTION_REGIONS, OPENCODE_PLUGIN, ensureOpencodePlugin, removeOpencodePlugin, opencodePluginPath, AGENT_PRESETS, promptAddAgentPreset, setTmuxTimeouts, limitWindow, extractLimitWindows, rateLimitsFromRollout, STATUSLINE_SCRIPT, userHasClaudeStatusline, ensureStateHookAssets, limitsFromCodexbar, limitsFromAgy, limitsFromClaudeOauth, agyWindowMinutes };';
+  + '\nmodule.exports.__test = { ClaudeTmuxView, sessionName, accentChannels, derivedAccent, derivedMark, decodeEscapes, AGENT_DETECTION, paneIdentity, identityMatches, STATE_HOOK_SCRIPT, setStateHookDir, codexHookArgs, tomlString, listPiSessions, piSessionDir, piExtensionPath, ensurePiExtension, removePiExtension, PI_EXTENSION, customAgentSpecs, registerCustomAgents, freeAgentId, mirroredSessionNames, baseSessionName, baseSessionNameForInstance, parseInstanceId, agentTypeOf, agentSpec, formatInstanceId, matchSessionToAgentType, formatTerminalPath, uriToHostPath, setMirrorStore, mirroredAgentEntries, codexLaunchArgs, CODEX_CLAUDE_RULES, agentSessionInfo, extractMarkedBlock, sourceHandoffPrompt, findingsPrompt, splitFusedCapture, diffFrameLines, TmuxControlClient, listCodexSessions, readFirstJsonLine, TranscriptTail, listSessions, AGENTS, AGENT_IDS, BUILTIN_AGENTS, BUILTIN_AGENT_IDS, DEFAULT_ENABLED_AGENTS, normalizedEnabledAgents, rebuildAgentRegistry, enabledAgentsChanged, launchArgs, paneLooksLikeAgent, listOpencodeSessions, listHermesSessions, listDevinSessions, devinLaunchArgs, hermesProfileSlug, hermesProfileHome, ensureHermesProfile, launchEnvPrefix, detectionRules, detectState, detectionContext, isRuleLine, explainDetection, DETECTION_REGIONS, OPENCODE_PLUGIN, ensureOpencodePlugin, removeOpencodePlugin, opencodePluginPath, AGENT_PRESETS, promptAddAgentPreset, setTmuxTimeouts, limitWindow, extractLimitWindows, rateLimitsFromRollout, STATUSLINE_SCRIPT, userHasClaudeStatusline, ensureStateHookAssets, limitsFromCodexbar, limitsFromAgy, limitsFromClaudeOauth, agyWindowMinutes, claudePromptHasDraft, idePickerOptions, readIdeLocks, lockCoversPath, lockMatchesFolders };';
 const moduleUnderTest = { exports: {} };
 const sandbox = {
   module: moduleUnderTest,
@@ -215,7 +217,7 @@ const sandbox = {
   clearInterval,
 };
 vm.runInNewContext(source, sandbox, { filename: 'extension.js' });
-const { ClaudeTmuxView, sessionName, accentChannels, derivedAccent, derivedMark, decodeEscapes, AGENT_DETECTION, paneIdentity, identityMatches, STATE_HOOK_SCRIPT, setStateHookDir, codexHookArgs, tomlString, listPiSessions, piSessionDir, piExtensionPath, ensurePiExtension, removePiExtension, PI_EXTENSION, customAgentSpecs, registerCustomAgents, freeAgentId, mirroredSessionNames, baseSessionName, baseSessionNameForInstance, parseInstanceId, agentTypeOf, agentSpec, formatInstanceId, matchSessionToAgentType, formatTerminalPath, uriToHostPath, setMirrorStore, mirroredAgentEntries, codexLaunchArgs, CODEX_CLAUDE_RULES, agentSessionInfo, extractMarkedBlock, sourceHandoffPrompt, findingsPrompt, splitFusedCapture, diffFrameLines, TmuxControlClient, listCodexSessions, readFirstJsonLine, TranscriptTail, listSessions, AGENTS, AGENT_IDS, BUILTIN_AGENTS, BUILTIN_AGENT_IDS, DEFAULT_ENABLED_AGENTS, normalizedEnabledAgents, rebuildAgentRegistry, enabledAgentsChanged, launchArgs, paneLooksLikeAgent, listOpencodeSessions, listHermesSessions, listDevinSessions, devinLaunchArgs, hermesProfileSlug, hermesProfileHome, ensureHermesProfile, launchEnvPrefix, detectionRules, detectState, detectionContext, isRuleLine, explainDetection, DETECTION_REGIONS, OPENCODE_PLUGIN, ensureOpencodePlugin, removeOpencodePlugin, opencodePluginPath, AGENT_PRESETS, promptAddAgentPreset, setTmuxTimeouts, limitWindow, extractLimitWindows, rateLimitsFromRollout, STATUSLINE_SCRIPT, userHasClaudeStatusline, ensureStateHookAssets, limitsFromCodexbar, limitsFromAgy, limitsFromClaudeOauth, agyWindowMinutes } = moduleUnderTest.exports.__test;
+const { ClaudeTmuxView, sessionName, accentChannels, derivedAccent, derivedMark, decodeEscapes, AGENT_DETECTION, paneIdentity, identityMatches, STATE_HOOK_SCRIPT, setStateHookDir, codexHookArgs, tomlString, listPiSessions, piSessionDir, piExtensionPath, ensurePiExtension, removePiExtension, PI_EXTENSION, customAgentSpecs, registerCustomAgents, freeAgentId, mirroredSessionNames, baseSessionName, baseSessionNameForInstance, parseInstanceId, agentTypeOf, agentSpec, formatInstanceId, matchSessionToAgentType, formatTerminalPath, uriToHostPath, setMirrorStore, mirroredAgentEntries, codexLaunchArgs, CODEX_CLAUDE_RULES, agentSessionInfo, extractMarkedBlock, sourceHandoffPrompt, findingsPrompt, splitFusedCapture, diffFrameLines, TmuxControlClient, listCodexSessions, readFirstJsonLine, TranscriptTail, listSessions, AGENTS, AGENT_IDS, BUILTIN_AGENTS, BUILTIN_AGENT_IDS, DEFAULT_ENABLED_AGENTS, normalizedEnabledAgents, rebuildAgentRegistry, enabledAgentsChanged, launchArgs, paneLooksLikeAgent, listOpencodeSessions, listHermesSessions, listDevinSessions, devinLaunchArgs, hermesProfileSlug, hermesProfileHome, ensureHermesProfile, launchEnvPrefix, detectionRules, detectState, detectionContext, isRuleLine, explainDetection, DETECTION_REGIONS, OPENCODE_PLUGIN, ensureOpencodePlugin, removeOpencodePlugin, opencodePluginPath, AGENT_PRESETS, promptAddAgentPreset, setTmuxTimeouts, limitWindow, extractLimitWindows, rateLimitsFromRollout, STATUSLINE_SCRIPT, userHasClaudeStatusline, ensureStateHookAssets, limitsFromCodexbar, limitsFromAgy, limitsFromClaudeOauth, agyWindowMinutes, claudePromptHasDraft, idePickerOptions, readIdeLocks, lockCoversPath, lockMatchesFolders } = moduleUnderTest.exports.__test;
 
 function makeProvider() {
   const provider = new ClaudeTmuxView({
@@ -3077,6 +3079,109 @@ async function run() {
       imgProvider.closeIpcServer();
       vscode.workspace.workspaceFolders[0].uri.fsPath = workspace;
       fs.rmSync(imgWorkspace, { recursive: true, force: true });
+    }
+  }
+
+  // ---- IDE connection ------------------------------------------------------------
+  {
+    const RULE = '\x1b[2m' + '─'.repeat(40) + '\x1b[0m';
+    const box = (inner) => ['some output', RULE, inner, RULE, '  ⏵⏵ auto mode on'].join('\n');
+    assert.strictEqual(claudePromptHasDraft(box('\x1b[39m❯\u00a0\x1b[2mTry "how do I log an error?"')), false,
+      'the dim example suggestion is not a draft');
+    assert.strictEqual(claudePromptHasDraft(box('\x1b[39m❯\u00a0')), false, 'an empty prompt is not a draft');
+    assert.strictEqual(claudePromptHasDraft(box('\x1b[39m❯\u00a0hola draft')), true, 'typed text is a draft');
+    assert.strictEqual(claudePromptHasDraft(box('\x1b[39m❯\u00a0\n  second line')), true, 'a multi-line draft counts');
+    assert.strictEqual(claudePromptHasDraft('no prompt box here'), true, 'an unknown layout is never typed over');
+
+    const lockDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-ide-'));
+    try {
+      fs.writeFileSync(path.join(lockDir, '111.lock'), JSON.stringify({ pid: 1, workspaceFolders: ['/w/a'], ideName: 'VSCodium' }));
+      fs.writeFileSync(path.join(lockDir, '222.lock'), JSON.stringify({ pid: 1, workspaceFolders: ['/w/b/', '/w/c'], ideName: 'VSCodium' }));
+      fs.writeFileSync(path.join(lockDir, 'junk.lock'), 'not json');
+      fs.writeFileSync(path.join(lockDir, '333.lock'), '{half');
+      const locks = await readIdeLocks(lockDir);
+      assert.deepStrictEqual([...locks.map((l) => l.port)].sort(), [111, 222], 'unreadable locks are skipped');
+      const b = locks.find((l) => l.port === 222);
+      assert.ok(lockCoversPath(b, '/w/b'), 'a workspace folder itself is covered');
+      assert.ok(lockCoversPath(b, '/w/b/.agentmux/worktrees/claude'), 'so is anything inside it');
+      assert.ok(!lockCoversPath(b, '/w/bb'), 'a sibling with a shared prefix is not');
+      assert.ok(lockMatchesFolders(b, ['/w/c', '/w/b']), 'the window lock matches by folder set, in any order');
+      assert.ok(!lockMatchesFolders(b, ['/w/b']), 'a subset is another window');
+    } finally {
+      fs.rmSync(lockDir, { recursive: true, force: true });
+    }
+
+    const ideProvider = makeProvider();
+    try {
+      assert.strictEqual(ideProvider.ideAutoConnectEnabled(), false, 'without the Claude Code extension there is nothing to connect to');
+      vscode.extensions = { getExtension: (id) => (id === 'anthropic.claude-code' ? {} : undefined) };
+      assert.strictEqual(ideProvider.ideAutoConnectEnabled(), true);
+      settings.set('ideAutoConnect', false);
+      assert.strictEqual(ideProvider.ideAutoConnectEnabled(), false, 'the setting turns it off');
+      settings.delete('ideAutoConnect');
+
+      const lock = { port: 4242, ideName: 'VSCodium' };
+      const prompt = box('\x1b[39m❯\u00a0\x1b[2mTry "fix lint errors"');
+      // Layout captured from Claude Code 2.1: ❯ = highlighted, ✔ = current choice.
+      const pickerFrame = (rows) => ['', '  Connect to an IDE', '', ...rows, '',
+        '  To connect automatically, use /config or the --ide flag', '',
+        '  ↑/↓ to navigate · Enter to select · Esc to cancel'].join('\n');
+      const keys = () => calls.filter((c) => c.args[0] === 'send-keys').map((c) => c.args.slice(c.args.indexOf('-t') + 2).join(' '));
+      const sent = (k) => calls.some((c) => c.args[0] === 'send-keys' && c.args.at(-1) === k);
+      // The picker stays on screen until Escape closes it.
+      const showPicker = (rows) => (args) => (args.includes('-e') || sent('Escape') ? prompt : pickerFrame(typeof rows === 'function' ? rows() : rows));
+
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(idePickerOptions(pickerFrame(['      VSCodium', '  ❯ ✔ None'])))), [
+        { label: 'VSCodium', selected: false, current: false },
+        { label: 'None', selected: true, current: true },
+      ]);
+      assert.strictEqual(idePickerOptions(prompt), null, 'no picker on a plain prompt');
+      ideProvider.agentState.claude.status = 'idle';
+
+      calls.length = 0;
+      // A disconnected session: the highlight starts on the current choice, None.
+      captureResponder = showPicker(() => (sent('Up') ? ['  ❯ VSCodium', '      ✔ None'] : ['      VSCodium', '  ❯ ✔ None']));
+      assert.strictEqual(await ideProvider.reconnectIde('claude', 'tmux_claude', lock), 'sent');
+      assert.deepStrictEqual(keys(), ['-l /ide', 'Enter', 'Up', 'Enter'], 'types /ide, moves onto this IDE, confirms it');
+
+      calls.length = 0;
+      captureResponder = showPicker(['  ❯ ✔ VSCodium', '      None']);
+      assert.strictEqual(await ideProvider.reconnectIde('claude', 'tmux_claude', lock), 'already');
+      assert.deepStrictEqual(keys(), ['-l /ide', 'Enter', 'Escape'], 'an already-connected session is left as it was');
+
+      calls.length = 0;
+      captureResponder = showPicker(['  ❯ Cursor', '      None']);
+      assert.strictEqual(await ideProvider.reconnectIde('claude', 'tmux_claude', lock), 'unexpected-picker');
+      assert.deepStrictEqual(keys(), ['-l /ide', 'Enter', 'Escape'], 'a picker without this IDE is cancelled');
+
+      calls.length = 0;
+      captureResponder = showPicker(['  ❯ VSCodium', '      VSCodium', '      None']);
+      assert.strictEqual(await ideProvider.reconnectIde('claude', 'tmux_claude', lock), 'unexpected-picker');
+      assert.deepStrictEqual(keys(), ['-l /ide', 'Enter', 'Escape'], 'two windows with the same name: never guess');
+
+      calls.length = 0;
+      captureResponder = (args) => (args.includes('-e') ? prompt : pickerFrame(['  ❯ ✔ VSCodium']));
+      assert.strictEqual(await ideProvider.reconnectIde('claude', 'tmux_claude', lock), 'already');
+      assert.deepStrictEqual(keys(), ['-l /ide', 'Enter', 'Escape', 'Escape'], 'an Escape that did not close the picker is repeated once');
+
+      calls.length = 0;
+      captureResponder = () => box('\x1b[39m❯\u00a0half-typed prompt');
+      assert.strictEqual(await ideProvider.reconnectIde('claude', 'tmux_claude', lock), 'draft');
+      assert.deepStrictEqual(keys(), [], 'a draft in the prompt is never typed over');
+
+      ideProvider.agentState.claude.status = 'working';
+      captureResponder = () => prompt;
+      assert.strictEqual(await ideProvider.reconnectIde('claude', 'tmux_claude', lock), 'busy');
+      assert.deepStrictEqual(keys(), [], 'a working session is never interrupted');
+      assert.strictEqual(ideProvider.ideReconnectBlocker('claude', {}), 'busy');
+      ideProvider.agentState.claude.status = 'idle';
+      ideProvider._lastInputAt = Date.now();
+      assert.strictEqual(ideProvider.ideReconnectBlocker('claude', {}), 'typing', 'not while the user is typing');
+    } finally {
+      captureResponder = null;
+      delete vscode.extensions;
+      ideProvider.stopIdeLoop();
+      ideProvider.closeIpcServer();
     }
   }
 
