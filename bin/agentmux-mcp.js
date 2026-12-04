@@ -44,7 +44,7 @@ function queryIpc(req) {
     }
 
     const client = net.createConnection(sockPath, () => {
-      client.write(JSON.stringify(req) + '\n');
+      client.write(JSON.stringify({ ...req, fromPane: process.env.TMUX_PANE || undefined }) + '\n');
     });
 
     let buf = '';
@@ -79,7 +79,9 @@ const TOOLS = [
     description: 'List all active coding agents in AgentMux and their live lifecycle status (idle, working, blocked, done). Only agents enabled in claudeTmux.enabledAgents are managed; a disabled agent is not listed and cannot be prompted.',
     inputSchema: {
       type: 'object',
-      properties: {},
+      properties: {
+        scope: { type: 'string', enum: ['workspace', 'all'], description: "'workspace' (default) lists this workspace's agents. 'all' also lists agents running in other workspaces on the same tmux server: project, state and tmux session name. Pass that tmux session name as `agent` to read_agent_output or prompt_agent; the user may be asked to confirm." },
+      },
     },
   },
   {
@@ -126,11 +128,17 @@ const TOOLS = [
 async function handleToolCall(name, args = {}) {
   switch (name) {
     case 'list_agents': {
-      const res = await queryIpc({ action: 'list' });
+      const all = args && args.scope === 'all';
+      const res = await queryIpc({ action: 'list', all });
       if (!res.ok) throw new Error(res.message || res.error);
-      const text = (res.agents || []).map((a) =>
+      let text = (res.agents || []).map((a) =>
         `- ${a.id} (${a.label}): ${a.status}${a.attention ? ` [${a.attention}]` : ''}${a.lastTool ? ` (tool: ${a.lastTool})` : ''}`
       ).join('\n') || 'No active agents.';
+      if (all) {
+        text += '\n\nOther workspaces (use the tmux session name as `agent`; the user may be asked to confirm):\n' + ((res.others || []).map((o) =>
+          `- ${o.project}/${o.label || o.agentType} [tmux: ${o.session}]: ${o.status}${o.lastTool ? ` (tool: ${o.lastTool})` : ''}${o.title ? ` — ${o.title}` : ''}`
+        ).join('\n') || '- none');
+      }
       return { content: [{ type: 'text', text }] };
     }
 
@@ -165,8 +173,8 @@ async function handleToolCall(name, args = {}) {
         raw,
       });
       if (!res.ok) throw new Error(res.message || res.error);
-      let outputText = `Prompt sent to ${res.agent}.`;
-      if (wait) {
+      let outputText = `Prompt sent to ${res.agent}.${res.message ? ` ${res.message}` : ''}`;
+      if (wait && !res.sent) {
         const verb = res.blocked
           ? 'stopped at a dialog and needs input (answer it or cancel before prompting again)'
           : `finished with status: ${res.status}`;

@@ -111,7 +111,7 @@
       btn.style.setProperty('--agent-accent', channels);
       const mark = info?.mark || baseMeta.mark || id.slice(0, 2).toUpperCase();
       btn.innerHTML = `<span class="agent-mark" aria-hidden="true">${esc(mark)}</span>`
-        + `<span class="agent-label">${esc(label)}</span>`
+        + `<span class="agent-text"><span class="agent-label">${esc(label)}</span><span class="agent-subtitle"></span></span>`
         + '<span class="writer-mark" aria-hidden="true">◆</span>'
         + '<span class="agent-state" aria-hidden="true"></span>'
         + `<span class="tab-close" role="button" tabindex="-1" title="Kill session" aria-label="Kill ${esc(label)}">×</span>`;
@@ -1248,6 +1248,7 @@
     handoffPhase = message.handoffPhase || null;
     arbiterPhase = message.arbiterPhase || null;
     btnFindings.classList.toggle('hidden', !message.handBack);
+    document.body.classList.toggle('tab-subtitles', !!message.tabSubtitles);
     const order = Array.isArray(message.order) && message.order.length ? message.order : AGENT_IDS;
     INSTANCE_IDS = order.slice();
     const keepSet = new Set(order);
@@ -1306,6 +1307,9 @@
       // A background agent stuck on a question also gets the question itself:
       // hover the amber tab and read what it wants without switching to it.
       const paneTitle = agentPresence[agent].title || '';
+      const subtitleEl = tab.querySelector('.agent-subtitle');
+      if (subtitleEl && subtitleEl.textContent !== paneTitle) subtitleEl.textContent = paneTitle;
+      tab.classList.toggle('has-subtitle', !!paneTitle);
       const peek = attention === 'needs-input' && agentPresence[agent].peek ? `\n\n${agentPresence[agent].peek}` : '';
       const sessionHint = info.session ? `\ntmux: ${info.session}` : '';
       const title = (paneTitle ? `${label}\n${paneTitle}` : label) + sessionHint + peek;
@@ -1399,6 +1403,22 @@
   });
   btnPair.addEventListener('click', () => vscode.postMessage({ type: 'prepareHandoff', source: activeAgent }));
   btnUnlock.addEventListener('click', () => vscode.postMessage({ type: 'cancelPair' }));
+
+  // ---- agents in other workspaces ----------------------------------------------
+  // Working and waiting counts only: those are the two numbers that change what
+  // you do next. Everything else is in the tooltip and the picker behind it.
+  const btnOthers = document.getElementById('btn-others');
+  btnOthers.addEventListener('click', () => vscode.postMessage({ type: 'showOtherAgents' }));
+  function renderOthers(m) {
+    btnOthers.classList.toggle('hidden', !m.total);
+    btnOthers.classList.toggle('attn', !!m.needsInput);
+    const parts = [];
+    if (m.working) parts.push(`${m.working}▸`);
+    if (m.needsInput) parts.push(`${m.needsInput}?`);
+    const text = `⧉ ${parts.length ? parts.join(' ') : m.total}`;
+    if (btnOthers.textContent !== text) btnOthers.textContent = text;
+    btnOthers.title = m.title || '';
+  }
 
   // ---- findings round-trip + arbiter -------------------------------------------
   const btnFindings = document.getElementById('btn-findings');
@@ -2018,6 +2038,8 @@
       renderRecall();
       recallEl.classList.remove('hidden');
       recallFilter.focus();
+    } else if (m.type === 'others') {
+      renderOthers(m);
     } else if (m.type === 'limits') {
       renderLimits(m.limits);
     } else if (m.type === 'preflight') {

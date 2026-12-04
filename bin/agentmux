@@ -38,7 +38,8 @@ function sendRequest(req) {
   }
 
   const client = net.createConnection(sockPath, () => {
-    client.write(JSON.stringify(req) + '\n');
+    // $TMUX_PANE tells AgentMux which agent is asking (cross-workspace messages).
+    client.write(JSON.stringify({ ...req, fromPane: process.env.TMUX_PANE || undefined }) + '\n');
   });
 
   let buf = '';
@@ -94,6 +95,16 @@ function handleResponse(req, res) {
           console.log(`${id} ${st} ${detail}`);
         }
       }
+      if (req.all) {
+        const others = res.others || [];
+        console.log('\nOther workspaces (read/prompt by tmux session name; may ask the user first):');
+        if (!others.length) console.log('  none');
+        for (const o of others) {
+          const who = `${o.project}/${o.label || o.agentType}`.padEnd(28);
+          const st = (o.status + (o.lastTool ? ` (${o.lastTool})` : '')).padEnd(20);
+          console.log(`  ${who} ${st} ${o.session}${o.title ? `  ${o.title}` : ''}`);
+        }
+      }
       break;
 
     case 'status':
@@ -111,7 +122,7 @@ function handleResponse(req, res) {
       break;
 
     case 'prompt':
-      if (req.wait) {
+      if (req.wait && !res.sent) {
         const verb = res.blocked ? 'stopped at a dialog (needs input)' : `finished with status: ${res.status}`;
         console.log(`[${res.agent}] ${verb} (${res.durationMs}ms)`);
         if (res.output) {
@@ -119,7 +130,7 @@ function handleResponse(req, res) {
           console.log(res.output);
         }
       } else {
-        console.log(`Prompt sent to ${res.agent}`);
+        console.log(`Prompt sent to ${res.agent}${res.message ? `\n${res.message}` : ''}`);
       }
       break;
 
@@ -136,7 +147,7 @@ function main() {
   switch (cmd) {
     case 'list':
     case 'ls':
-      sendRequest({ action: 'list' });
+      sendRequest({ action: 'list', all: args.includes('--all') });
       break;
 
     case 'status':
@@ -182,7 +193,8 @@ function main() {
     default:
       console.log('AgentMux CLI - Orchestrate coding agents across tmux');
       console.log('\nUsage:');
-      console.log('  agentmux list                         List all running agents and their status');
+      console.log('  agentmux list [--all]                 List running agents and their status');
+      console.log('                                        (--all adds agents in other workspaces)');
       console.log('  agentmux status [agent]               Inspect agent detailed status and telemetry');
       console.log('  agentmux read <agent> [--lines N]     Read the latest terminal output lines');
       console.log('  agentmux prompt <agent> <text...>     Send prompt to an agent');
@@ -191,6 +203,8 @@ function main() {
       console.log('    --timeout <ms>                      Timeout in ms (default: 60000)');
       console.log('    --raw                               Type the prompt without submitting it');
       console.log('    --json                              Output raw JSON response');
+      console.log('\n<agent> is an id from `agentmux list`, or — for an agent in another');
+      console.log('workspace — the tmux session name shown by `agentmux list --all`.');
       break;
   }
 }

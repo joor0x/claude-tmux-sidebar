@@ -32,8 +32,11 @@ Hermes and pi are hidden by default; add them (or any other built-in) to
 
 ## Use the agents
 
-Open a folder, then open the **AgentMux** tab in the bottom **Panel** (next to
-**Terminal**, or drag it to a Side Bar if you prefer). Tabs are not
+Open a folder, then open the **AgentMux** tab in the bottom **Panel** next to
+**Terminal**. To change its location, run **AgentMux: Move AgentMux…** from the
+Command Palette or use **Move AgentMux…** in the view's `…` menu. Choose **New
+Side Bar Entry** to move it to the primary side bar or **New Panel Entry** to
+move it back. The editor remembers your choice. Tabs are not
 placeholders: each one appears only after the matching tmux session has been
 detected for this workspace. Use the initial launcher or `＋` to start an agent
 — or to launch multiple simultaneous instances of the same CLI (e.g. `Claude 1`,

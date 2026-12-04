@@ -105,6 +105,20 @@ html, body {
 .agent-tab:focus-within .tab-close { display: inline-flex; align-items: center; }
 .tab-close:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground, var(--surface-2)); color: var(--vscode-errorForeground, #f48771); }
 .agent-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* Label plus, with claudeTmux.tabSubtitles on, the pane-title summary under it. */
+.agent-text { display: flex; flex-direction: column; align-items: center; min-width: 0; max-width: 100%; }
+.agent-subtitle {
+  display: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.2;
+  opacity: .75;
+}
+body.tab-subtitles .agent-tab.has-subtitle .agent-subtitle { display: block; }
 /* Stands in for the label once the tab is too narrow to show one. */
 .agent-mark {
   display: none;
@@ -118,6 +132,7 @@ html, body {
 }
 @container (max-width: 78px) {
   .agent-label { display: none; }
+  .agent-text { display: none; }
   .agent-mark { display: inline; }
 }
 /* Below ~46px there is room for the mark and the state dot only. */
@@ -819,6 +834,24 @@ button.primary:hover { background: var(--vscode-button-hoverBackground, #1177bb)
 }
 .footer-action:hover, .footer-action:focus-visible { opacity: 1; }
 .footer-action:hover { color: var(--vscode-foreground, #ddd); background: var(--vscode-toolbar-hoverBackground, var(--surface-2)); }
+
+/* Agents in other workspaces: working▸ and waiting? counts; amber when one waits. */
+.footer-others {
+  height: 18px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--vscode-descriptionForeground, #999);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  white-space: nowrap;
+  opacity: .75;
+  cursor: pointer;
+}
+.footer-others.attn { color: var(--c-input); opacity: 1; }
+.footer-others:hover, .footer-others:focus-visible { opacity: 1; background: var(--vscode-toolbar-hoverBackground, var(--surface-2)); }
 
 /* ---- editable Pair Mode handoff ----------------------------------------- */
 .modal {

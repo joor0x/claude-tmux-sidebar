@@ -101,6 +101,11 @@
         "icon": "$(list-selection)"
       },
       {
+        "command": "claudeTmux.moveView",
+        "title": "Move AgentMux…",
+        "category": "AgentMux"
+      },
+      {
         "command": "claudeTmux.handoff",
         "title": "Hand off to the other agent…",
         "category": "AgentMux",
@@ -146,6 +151,12 @@
         "category": "AgentMux"
       },
       {
+        "command": "claudeTmux.showOtherAgents",
+        "title": "Show agents in other workspaces",
+        "category": "AgentMux",
+        "icon": "$(multiple-windows)"
+      },
+      {
         "command": "claudeTmux.addTmuxSession",
         "title": "Mirror an existing tmux session (free mode)…",
         "category": "AgentMux",
@@ -155,6 +166,12 @@
         "command": "claudeTmux.removeCustomAgent",
         "title": "Remove a custom agent…",
         "category": "AgentMux"
+      },
+      {
+        "command": "claudeTmux.installSkill",
+        "title": "Install the agentmux skill for Claude Code and Codex",
+        "category": "AgentMux",
+        "icon": "$(book)"
       },
       {
         "command": "claudeTmux.manageIntegrations",
@@ -252,6 +269,10 @@
           "command": "claudeTmux.kill",
           "when": "view == claudeTmux.view",
           "group": "navigation@3"
+        },
+        {
+          "command": "claudeTmux.moveView",
+          "when": "view == claudeTmux.view"
         }
       ],
       "commandPalette": [
@@ -272,6 +293,9 @@
         },
         {
           "command": "claudeTmux.killPick"
+        },
+        {
+          "command": "claudeTmux.moveView"
         },
         {
           "command": "claudeTmux.clearPromptHistory"
@@ -501,6 +525,27 @@
           "type": "boolean",
           "default": true,
           "description": "Record submitted prompt lines (reconstructed from keystrokes, never from agent output) for Alt+Up recall. Stored in workspace state; clear with the 'Clear prompt history' command."
+        },
+        "claudeTmux.tabSubtitles": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show each tab's short description (the conversation summary the agent writes into its tmux pane title, the same text as the tab tooltip) as a second line under the tab name. Off by default; the tooltip always shows it."
+        },
+        "claudeTmux.otherWorkspaces": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a footer counter of agents running in other workspaces on the same tmux server (working and waiting-for-input), with a read-only picker behind it. Also what `agentmux list --all` and the MCP `list_agents` scope `all` report. Costs one `tmux list-sessions` every 5 s while the view is visible; never captures or types into a foreign session."
+        },
+        "claudeTmux.crossWorkspace": {
+          "type": "string",
+          "enum": ["off", "ask", "allow"],
+          "enumDescriptions": [
+            "Agents can list other workspaces' agents but never read or message them.",
+            "Each read or message to an agent in another workspace shows a confirmation with its full content; it can be allowed once or until the window reloads.",
+            "Reads and messages go through without asking. Still refused: targets waiting on a dialog, panes with no agent running, and more than 6 messages per sender→target pair in 10 minutes."
+          ],
+          "default": "ask",
+          "description": "Whether an agent in this workspace may read the terminal of, or send a message to, an agent in another workspace through `agentmux read|prompt <tmux-session>` or the MCP tools."
         },
         "claudeTmux.statusBarItems": {
           "type": "boolean",

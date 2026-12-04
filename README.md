@@ -5,8 +5,7 @@
 Run **Claude Code**, **OpenAI Codex CLI**, **OpenCode**, **Hermes** (Nous
 Research), **pi** (Earendil), **Google Antigravity** (`agy`) and **Devin**
 (Cognition `devin`) in persistent tmux sessions, switch between them
-instantly, and hand work from one agent to another from a single VS Code
-side-bar view.
+instantly, and hand work from one agent to another from a single VS Code view.
 
 ![AgentMux in action: the Claude tab mirrored in the side bar with live state and telemetry footer](media/agentmux.0.10.0.png)
 
@@ -126,8 +125,10 @@ window. `tmux` and the CLI of every agent you enable must be available on that
 same remote host.
 
 The **AgentMux** tab appears by default in the bottom **Panel** alongside
-**Terminal**. You can also drag its view to the Primary or Secondary Side Bar;
-VS Code / VSCodium remembers the layout.
+**Terminal**. Run **AgentMux: Move AgentMux…** from the Command Palette or choose
+**Move AgentMux…** in the view's `…` menu. Select **New Side Bar Entry** for the
+original side bar layout or **New Panel Entry** to move back. VS Code / VSCodium
+remembers the layout.
 
 ## Daily workflow
 
@@ -329,6 +330,10 @@ agentmux read claude --lines 50
 # --until blocked waits for that dialog state only.
 agentmux prompt codex "Run pytest and verify the test suite" --wait --until done
 ```
+
+### Skill
+
+Run **AgentMux: Install the agentmux skill for Claude Code and Codex** to teach your agents the CLI above. It writes `skills/agentmux/SKILL.md` into `~/.claude` and `~/.codex` (whichever exist) with this install's CLI path filled in, so `agentmux` does not need to be on PATH. Remove it from **Agent integrations**.
 
 ### Model Context Protocol (MCP)
 
@@ -560,6 +565,9 @@ settings.
 | `claudeTmux.transport` | `auto` | `auto` (control mode → pipe tap → polling), `control`, `pipe`, or `poll`. |
 | `claudeTmux.fileLinks` | `true` | Cmd/Ctrl+click `file:line` tokens to open them in the editor. |
 | `claudeTmux.promptHistory` | `true` | Alt+Up prompt recall (workspace-local; clear via command). |
+| `claudeTmux.tabSubtitles` | `false` | Show each tab's short description (the pane-title summary from the tooltip) as a second line under the tab name. |
+| `claudeTmux.otherWorkspaces` | `true` | Footer counter (`⧉ 2▸ 1?`) of agents working / waiting in other workspaces on the same tmux server; click for a read-only picker (mirror one here, or open its folder). Also feeds `agentmux list --all`. |
+| `claudeTmux.crossWorkspace` | `ask` | Whether an agent here may read or message an agent in another workspace (`agentmux read\|prompt <tmux-session>`, MCP tools). `ask` shows a confirmation with the full message (once / until reload); `allow` skips it; `off` leaves listing only. |
 | `claudeTmux.statusBarItems` | `true` | A single status bar item for the active agent (all present agents in its tooltip; click to cycle focus). |
 | `claudeTmux.notifyPrompts` | `true` | Notification with answer buttons when a background agent asks. |
 | `claudeTmux.stateHooks` | `true` | Ground-truth state via Claude hooks, Codex notify, the OpenCode plugin and the pi extension. |

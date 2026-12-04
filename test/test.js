@@ -24,6 +24,10 @@ let quickPickAnswer;
 let quickPickItems = null;
 let sessionListOutput = null;
 let adoptListOutput = null;
+let othersListOutput = null;
+let foreignStates = null; // queue of "command\tstate" answers for a foreign pane
+let warningCalls = [];
+let callerSession = null; // what `display-message -t %N '#{session_name}'` answers
 const outputLines = [];
 const settings = new Map([
   ['codexArgs', '--no-alt-screen'],
@@ -84,6 +88,12 @@ function execFile(command, args, options, callback) {
     return callback(null, '', '');
   }
   if (command !== 'tmux') return callback(null, '', '');
+  if (args[0] === 'display-message' && callerSession && args.at(-1) === '#{session_name}') {
+    return callback(null, callerSession + '\n', '');
+  }
+  if (args[0] === 'display-message' && foreignStates && args.some((a) => a.includes('#{pane_current_command}\t#{@agentmux_state}'))) {
+    return callback(null, (foreignStates.length > 1 ? foreignStates.shift() : foreignStates[0]) + '\n', '');
+  }
   if (args[0] === 'display-message') {
     const format = args[args.length - 1];
     if (format === '#{session_path}') {
@@ -122,6 +132,10 @@ function execFile(command, args, options, callback) {
     // into the flag field.
     if (args.some((a) => a.includes('@agentmux_adopt'))) {
       return callback(null, adoptListOutput || '', '');
+    }
+    // Same for the machine-wide roster behind "agents in other workspaces".
+    if (args.some((a) => a.includes('#{pane_current_command}'))) {
+      return callback(null, othersListOutput || '', '');
     }
     if (sessionListOutput != null) return callback(null, sessionListOutput, '');
   }
@@ -178,7 +192,7 @@ const vscode = {
     },
   },
   window: {
-    showWarningMessage: async () => warningAnswer,
+    showWarningMessage: async (...a) => { warningCalls.push(a); return warningAnswer; },
     showInformationMessage: async () => undefined,
     showErrorMessage: async () => undefined,
     showInputBox: async () => inputBoxAnswer,
@@ -196,7 +210,7 @@ const vscode = {
 };
 
 const source = fs.readFileSync(path.join(root, 'extension.js'), 'utf8')
-  + '\nmodule.exports.__test = { ClaudeTmuxView, sessionName, accentChannels, derivedAccent, derivedMark, decodeEscapes, AGENT_DETECTION, paneIdentity, identityMatches, STATE_HOOK_SCRIPT, setStateHookDir, codexHookArgs, tomlString, listPiSessions, piSessionDir, piExtensionPath, ensurePiExtension, removePiExtension, PI_EXTENSION, customAgentSpecs, registerCustomAgents, freeAgentId, mirroredSessionNames, baseSessionName, baseSessionNameForInstance, parseInstanceId, agentTypeOf, agentSpec, formatInstanceId, matchSessionToAgentType, formatTerminalPath, uriToHostPath, setMirrorStore, mirroredAgentEntries, codexLaunchArgs, CODEX_CLAUDE_RULES, agentSessionInfo, extractMarkedBlock, sourceHandoffPrompt, findingsPrompt, splitFusedCapture, diffFrameLines, TmuxControlClient, listCodexSessions, readFirstJsonLine, TranscriptTail, listSessions, AGENTS, AGENT_IDS, BUILTIN_AGENTS, BUILTIN_AGENT_IDS, DEFAULT_ENABLED_AGENTS, normalizedEnabledAgents, rebuildAgentRegistry, enabledAgentsChanged, launchArgs, paneLooksLikeAgent, listOpencodeSessions, listHermesSessions, listDevinSessions, devinLaunchArgs, hermesProfileSlug, hermesProfileHome, ensureHermesProfile, launchEnvPrefix, detectionRules, detectState, detectionContext, isRuleLine, explainDetection, DETECTION_REGIONS, OPENCODE_PLUGIN, ensureOpencodePlugin, removeOpencodePlugin, opencodePluginPath, AGENT_PRESETS, promptAddAgentPreset, setTmuxTimeouts, limitWindow, extractLimitWindows, rateLimitsFromRollout, STATUSLINE_SCRIPT, userHasClaudeStatusline, ensureStateHookAssets, limitsFromCodexbar, limitsFromAgy, limitsFromClaudeOauth, agyWindowMinutes, claudePromptHasDraft, idePickerOptions, readIdeLocks, lockCoversPath, lockMatchesFolders };';
+  + '\nmodule.exports.__test = { ClaudeTmuxView, sessionName, accentChannels, derivedAccent, derivedMark, decodeEscapes, AGENT_DETECTION, paneIdentity, identityMatches, STATE_HOOK_SCRIPT, setStateHookDir, codexHookArgs, tomlString, listPiSessions, piSessionDir, piExtensionPath, ensurePiExtension, removePiExtension, PI_EXTENSION, customAgentSpecs, registerCustomAgents, freeAgentId, mirroredSessionNames, baseSessionName, baseSessionNameForInstance, parseInstanceId, agentTypeOf, agentSpec, formatInstanceId, matchSessionToAgentType, formatTerminalPath, uriToHostPath, setMirrorStore, mirroredAgentEntries, codexLaunchArgs, CODEX_CLAUDE_RULES, agentSessionInfo, extractMarkedBlock, sourceHandoffPrompt, findingsPrompt, splitFusedCapture, diffFrameLines, TmuxControlClient, listCodexSessions, readFirstJsonLine, TranscriptTail, listSessions, AGENTS, AGENT_IDS, BUILTIN_AGENTS, BUILTIN_AGENT_IDS, DEFAULT_ENABLED_AGENTS, normalizedEnabledAgents, rebuildAgentRegistry, enabledAgentsChanged, launchArgs, paneLooksLikeAgent, listOpencodeSessions, listHermesSessions, listDevinSessions, devinLaunchArgs, hermesProfileSlug, hermesProfileHome, ensureHermesProfile, launchEnvPrefix, detectionRules, detectState, detectionContext, isRuleLine, explainDetection, DETECTION_REGIONS, OPENCODE_PLUGIN, ensureOpencodePlugin, removeOpencodePlugin, opencodePluginPath, AGENT_PRESETS, promptAddAgentPreset, setTmuxTimeouts, limitWindow, extractLimitWindows, rateLimitsFromRollout, STATUSLINE_SCRIPT, userHasClaudeStatusline, ensureStateHookAssets, limitsFromCodexbar, limitsFromAgy, limitsFromClaudeOauth, agyWindowMinutes, claudePromptHasDraft, idePickerOptions, readIdeLocks, lockCoversPath, lockMatchesFolders, parseOtherAgents, summarizeOtherAgents, skillPath, agentmuxSkillText, ensureSkill, removeSkill, refreshInstalledSkills, SKILL_MARKER };';
 const moduleUnderTest = { exports: {} };
 const sandbox = {
   module: moduleUnderTest,
@@ -217,7 +231,7 @@ const sandbox = {
   clearInterval,
 };
 vm.runInNewContext(source, sandbox, { filename: 'extension.js' });
-const { ClaudeTmuxView, sessionName, accentChannels, derivedAccent, derivedMark, decodeEscapes, AGENT_DETECTION, paneIdentity, identityMatches, STATE_HOOK_SCRIPT, setStateHookDir, codexHookArgs, tomlString, listPiSessions, piSessionDir, piExtensionPath, ensurePiExtension, removePiExtension, PI_EXTENSION, customAgentSpecs, registerCustomAgents, freeAgentId, mirroredSessionNames, baseSessionName, baseSessionNameForInstance, parseInstanceId, agentTypeOf, agentSpec, formatInstanceId, matchSessionToAgentType, formatTerminalPath, uriToHostPath, setMirrorStore, mirroredAgentEntries, codexLaunchArgs, CODEX_CLAUDE_RULES, agentSessionInfo, extractMarkedBlock, sourceHandoffPrompt, findingsPrompt, splitFusedCapture, diffFrameLines, TmuxControlClient, listCodexSessions, readFirstJsonLine, TranscriptTail, listSessions, AGENTS, AGENT_IDS, BUILTIN_AGENTS, BUILTIN_AGENT_IDS, DEFAULT_ENABLED_AGENTS, normalizedEnabledAgents, rebuildAgentRegistry, enabledAgentsChanged, launchArgs, paneLooksLikeAgent, listOpencodeSessions, listHermesSessions, listDevinSessions, devinLaunchArgs, hermesProfileSlug, hermesProfileHome, ensureHermesProfile, launchEnvPrefix, detectionRules, detectState, detectionContext, isRuleLine, explainDetection, DETECTION_REGIONS, OPENCODE_PLUGIN, ensureOpencodePlugin, removeOpencodePlugin, opencodePluginPath, AGENT_PRESETS, promptAddAgentPreset, setTmuxTimeouts, limitWindow, extractLimitWindows, rateLimitsFromRollout, STATUSLINE_SCRIPT, userHasClaudeStatusline, ensureStateHookAssets, limitsFromCodexbar, limitsFromAgy, limitsFromClaudeOauth, agyWindowMinutes, claudePromptHasDraft, idePickerOptions, readIdeLocks, lockCoversPath, lockMatchesFolders } = moduleUnderTest.exports.__test;
+const { ClaudeTmuxView, sessionName, accentChannels, derivedAccent, derivedMark, decodeEscapes, AGENT_DETECTION, paneIdentity, identityMatches, STATE_HOOK_SCRIPT, setStateHookDir, codexHookArgs, tomlString, listPiSessions, piSessionDir, piExtensionPath, ensurePiExtension, removePiExtension, PI_EXTENSION, customAgentSpecs, registerCustomAgents, freeAgentId, mirroredSessionNames, baseSessionName, baseSessionNameForInstance, parseInstanceId, agentTypeOf, agentSpec, formatInstanceId, matchSessionToAgentType, formatTerminalPath, uriToHostPath, setMirrorStore, mirroredAgentEntries, codexLaunchArgs, CODEX_CLAUDE_RULES, agentSessionInfo, extractMarkedBlock, sourceHandoffPrompt, findingsPrompt, splitFusedCapture, diffFrameLines, TmuxControlClient, listCodexSessions, readFirstJsonLine, TranscriptTail, listSessions, AGENTS, AGENT_IDS, BUILTIN_AGENTS, BUILTIN_AGENT_IDS, DEFAULT_ENABLED_AGENTS, normalizedEnabledAgents, rebuildAgentRegistry, enabledAgentsChanged, launchArgs, paneLooksLikeAgent, listOpencodeSessions, listHermesSessions, listDevinSessions, devinLaunchArgs, hermesProfileSlug, hermesProfileHome, ensureHermesProfile, launchEnvPrefix, detectionRules, detectState, detectionContext, isRuleLine, explainDetection, DETECTION_REGIONS, OPENCODE_PLUGIN, ensureOpencodePlugin, removeOpencodePlugin, opencodePluginPath, AGENT_PRESETS, promptAddAgentPreset, setTmuxTimeouts, limitWindow, extractLimitWindows, rateLimitsFromRollout, STATUSLINE_SCRIPT, userHasClaudeStatusline, ensureStateHookAssets, limitsFromCodexbar, limitsFromAgy, limitsFromClaudeOauth, agyWindowMinutes, claudePromptHasDraft, idePickerOptions, readIdeLocks, lockCoversPath, lockMatchesFolders, parseOtherAgents, summarizeOtherAgents, skillPath, agentmuxSkillText, ensureSkill, removeSkill, refreshInstalledSkills, SKILL_MARKER } = moduleUnderTest.exports.__test;
 
 function makeProvider() {
   const provider = new ClaudeTmuxView({
@@ -3182,6 +3196,211 @@ async function run() {
       delete vscode.extensions;
       ideProvider.stopIdeLoop();
       ideProvider.closeIpcServer();
+    }
+  }
+
+  // ---- agents in other workspaces -------------------------------------------
+  {
+    const row = (...cols) => cols.join('\t');
+    const listing = [
+      row('_agentmux_ctl_1', '/elsewhere', 'tmux', '', '', '', '', ''),
+      row('tmux_claude_here', workspace, 'claude', 'claude', 'working', 'Bash', '', 'mine'),
+      row('prueba', '/home/u/Downloads', 'bash', '', '', '', '', 'host'),
+      row('tmux_codex_trading', '/home/u/trading', 'codex', 'codex', 'working', 'Bash', '', 'Improve strategies'),
+      row('tmux_claude_notes', '/home/u/notes', 'bash', 'claude', 'needs-input', 'Edit', '', 'Claude Code'),
+      row('tmux_claude_crs', '/home/u/crs', 'claude', '', 'needs-input', '', 'CRS', 'Report\twith tab'),
+      row('tmux_agy_trading', '/home/u/trading', 'agy', '', '', '', '', 'host'),
+      row('mirrored', '/home/u/other', 'claude', 'claude', 'done', '', '', ''),
+    ].join('\n') + '\n';
+    const rows = parseOtherAgents(listing, workspace, new Set(['mirrored']));
+    assert.deepStrictEqual([...rows].map((r) => r.session),
+      ['tmux_claude_crs', 'tmux_claude_notes', 'tmux_agy_trading', 'tmux_codex_trading'],
+      'only agent sessions of other workspaces, grouped by project; control client, own workspace, plain shells and mirrors are left out');
+    const by = Object.fromEntries(rows.map((r) => [r.session, r]));
+    assert.strictEqual(by.tmux_claude_notes.status, 'exited', 'a stamp left on a pane that is back at a shell is not a live state');
+    assert.strictEqual(by.tmux_claude_notes.lastTool, '', 'nor is its tool');
+    assert.strictEqual(by.tmux_agy_trading.status, 'unknown', 'an agent without hooks is listed with an unknown state');
+    assert.strictEqual(by.tmux_agy_trading.agentType, 'antigravity', 'recognised by its foreground command');
+    assert.strictEqual(by.tmux_claude_crs.agentType, 'claude', 'an unstamped session is recognised by command');
+    assert.strictEqual(by.tmux_claude_crs.title, 'Report\twith tab', 'a tab inside the pane title does not shift columns');
+    assert.strictEqual(by.tmux_codex_trading.project, 'trading');
+    const summary = summarizeOtherAgents(rows);
+    assert.deepStrictEqual([summary.total, summary.working, summary.needsInput], [3, 1, 1], 'exited sessions are not counted');
+    assert.ok(summary.title.includes('trading · codex: working (Bash)') && !summary.title.includes('notes'));
+    assert.strictEqual(summarizeOtherAgents([]).title, '');
+
+    const othersProvider = makeProvider();
+    try {
+      othersListOutput = listing;
+      messages.length = 0;
+      await othersProvider.pollOtherAgents();
+      await othersProvider.pollOtherAgents();
+      const posted = messages.filter((m) => m.type === 'others');
+      assert.strictEqual(posted.length, 1, 'an unchanged roster is not re-posted');
+      // `mirrored` is not a mirror of this provider, so here it counts too.
+      assert.deepStrictEqual([posted[0].total, posted[0].working, posted[0].needsInput], [4, 1, 1]);
+
+      let reply = '';
+      await othersProvider.handleIpcRequest({ action: 'list', all: true }, { write: (text) => { reply += text; } });
+      assert.strictEqual(JSON.parse(reply).others.length, 5, '`list --all` carries the other workspaces, exited included');
+      reply = '';
+      await othersProvider.handleIpcRequest({ action: 'list' }, { write: (text) => { reply += text; } });
+      assert.strictEqual(JSON.parse(reply).others, undefined, 'a plain list stays workspace-scoped');
+
+      quickPickAnswer = undefined; quickPickItems = null; calls.length = 0;
+      await othersProvider.showOtherAgents();
+      const offered = (quickPickItems || []).filter((item) => item.row);
+      assert.strictEqual(offered.length, 5, 'the picker offers every foreign agent session');
+      assert.ok(!calls.some((c) => ['capture-pane', 'send-keys', 'paste-buffer', 'kill-session'].includes(c.args[0])),
+        'listing other workspaces never captures, types into or kills a foreign session');
+
+      // ---- reading and messaging across workspaces --------------------------
+      const ask = async (req) => {
+        let out = '';
+        await othersProvider.handleIpcRequest(req, { write: (text) => { out += text; } });
+        return JSON.parse(out);
+      };
+      const typed = () => calls.filter((c) => ['set-buffer', 'paste-buffer', 'send-keys'].includes(c.args[0]));
+      foreignStates = ['codex\tdone'];
+      captureOutput = 'their screen\n';
+
+      assert.strictEqual((await ask({ action: 'status', agent: 'tmux_codex_trading' })).status, 'working', 'status of a foreign agent needs no consent');
+      assert.strictEqual((await ask({ action: 'status', agent: 'trading/codex' })).session, 'tmux_codex_trading', 'project/agent is an alias for the session');
+      assert.strictEqual((await ask({ action: 'read', agent: 'nope/claude' })).error, 'agent_not_found');
+
+      warningCalls = []; warningAnswer = undefined; calls.length = 0;
+      assert.strictEqual((await ask({ action: 'read', agent: 'tmux_codex_trading' })).error, 'denied', 'dismissing the consent modal denies the read');
+      assert.ok(!calls.some((c) => c.args[0] === 'capture-pane'), 'a denied read captures nothing');
+      assert.strictEqual((await ask({ action: 'prompt', agent: 'tmux_codex_trading', text: 'run the tests' })).error, 'denied');
+      assert.strictEqual(typed().length, 0, 'a denied message types nothing');
+      assert.ok(warningCalls[1][1].detail.includes('run the tests'), 'the consent modal shows the message itself');
+
+      warningAnswer = 'Allow once'; calls.length = 0;
+      const read = await ask({ action: 'read', agent: 'tmux_codex_trading', lines: 5 });
+      assert.deepStrictEqual([read.ok, [...read.lines].join('|')], [true, 'their screen']);
+
+      const sent = await ask({ action: 'prompt', agent: 'tmux_codex_trading', text: 'run the tests' });
+      assert.deepStrictEqual([sent.ok, sent.sent, sent.foreign], [true, true, true]);
+      const buffer = calls.find((c) => c.args[0] === 'set-buffer').args.pop();
+      assert.ok(buffer.startsWith('[AgentMux message from ') && buffer.endsWith('\nrun the tests'), 'the message carries a header saying who is talking');
+      assert.ok(buffer.includes('not your user'), 'and that it is not the user');
+      assert.deepStrictEqual(typed().map((c) => c.args[0]), ['set-buffer', 'paste-buffer', 'send-keys'], 'pasted, then submitted');
+
+      calls.length = 0;
+      assert.strictEqual((await ask({ action: 'prompt', agent: 'tmux_claude_notes', text: 'ls' })).error, 'agent_exited', 'never typed into a pane that is back at a shell');
+      assert.strictEqual((await ask({ action: 'prompt', agent: 'tmux_claude_crs', text: 'hi' })).error, 'agent_blocked', 'never typed into a foreign dialog');
+      foreignStates = ['bash\tdone'];
+      assert.strictEqual((await ask({ action: 'prompt', agent: 'tmux_codex_trading', text: 'hi' })).error, 'agent_exited', 'the pane is re-checked after consent, right before typing');
+      assert.strictEqual(typed().length, 0);
+
+      // --wait: the leftover `done` stamp does not count until the turn starts.
+      foreignStates = ['codex\tdone', 'codex\tdone', 'codex\tworking', 'codex\tdone'];
+      const waited = await ask({ action: 'prompt', agent: 'tmux_codex_trading', text: 'again', wait: true });
+      assert.deepStrictEqual([waited.ok, waited.status, waited.waited, waited.output], [true, 'done', true, 'their screen']);
+      foreignStates = ['agy\t'];
+      const blind = await ask({ action: 'prompt', agent: 'tmux_agy_trading', text: 'hello', wait: true });
+      assert.deepStrictEqual([blind.ok, blind.sent, blind.waited], [true, true, false], 'an agent without state is sent to, not waited on');
+
+      settings.set('crossWorkspace', 'allow'); warningCalls = [];
+      foreignStates = ['codex\tdone'];
+      let last;
+      for (let i = 0; i < 6; i++) last = await ask({ action: 'prompt', agent: 'tmux_codex_trading', text: `ping ${i}` });
+      assert.strictEqual(warningCalls.length, 0, '`allow` never asks');
+      assert.strictEqual(last.error, 'rate_limited', 'a pair is capped at 6 messages per 10 minutes, whatever the mode');
+      settings.set('crossWorkspace', 'off');
+      assert.strictEqual((await ask({ action: 'read', agent: 'tmux_codex_trading' })).error, 'cross_workspace_off');
+      assert.ok((await ask({ action: 'list', all: true })).others.length, '`off` still lists');
+      settings.delete('crossWorkspace');
+
+      // ---- the other direction: a foreign agent addressing one of ours --------
+      othersProvider.agentState.claude.present = true;
+      othersProvider.agentState.claude.status = 'idle';
+      othersProvider.agentState.claude.lastFrame = 'our screen\n$ ';
+      othersProvider.sessionCache.claude = { name: 'tmux_claude_here', ts: Date.now() };
+      let delivered = null;
+      othersProvider.queueInput = async (agent, data) => { delivered = { agent, data }; };
+      assert.strictEqual((await ask({ action: 'status', agent: 'tmux_claude_here' })).agent, 'claude', 'a local agent answers to its tmux session name, which is what a reply addresses');
+
+      callerSession = 'tmux_codex_trading'; warningCalls = []; warningAnswer = undefined;
+      assert.strictEqual((await ask({ action: 'read', agent: 'tmux_claude_here', fromPane: '%7' })).error, 'denied', 'a foreign agent reading ours needs consent too');
+      assert.strictEqual((await ask({ action: 'prompt', agent: 'claude', text: 'the answer is 8080', fromPane: '%7' })).error, 'denied');
+      assert.strictEqual(delivered, null, 'a declined reply is not typed');
+      assert.ok(warningCalls[1][0].includes('codex@trading'), 'the modal names the foreign caller by project');
+      warningAnswer = 'Allow once';
+      assert.strictEqual((await ask({ action: 'prompt', agent: 'tmux_claude_here', text: 'the answer is 8080', fromPane: '%7' })).ok, true);
+      assert.ok(delivered.agent === 'claude' && delivered.data.startsWith('[AgentMux message from codex@trading')
+        && delivered.data.endsWith('\nthe answer is 8080\r'), 'the reply arrives with the same header');
+      assert.ok(/To reply, run: .*agentmux'? prompt '?tmux_codex_trading'? /.test(delivered.data), 'and a runnable way back');
+      othersProvider.agentState.claude.status = 'needs-input';
+      assert.strictEqual((await ask({ action: 'prompt', agent: 'claude', text: 'x', fromPane: '%7' })).error, 'agent_blocked');
+      othersProvider.agentState.claude.status = 'idle';
+
+      // Callers that are not another workspace's agent are untouched.
+      warningCalls = []; delivered = null;
+      for (const who of ['tmux_claude_here', 'prueba']) {
+        callerSession = who;
+        assert.strictEqual((await ask({ action: 'prompt', agent: 'claude', text: 'plain', fromPane: '%7' })).ok, true);
+        assert.strictEqual(delivered.data, 'plain\r', 'same-workspace agents and plain shells prompt as before: no header');
+      }
+      assert.strictEqual(warningCalls.length, 0, 'and no consent modal');
+      callerSession = null;
+
+      settings.set('otherWorkspaces', false);
+      await othersProvider.pollOtherAgents();
+      assert.strictEqual(messages.filter((m) => m.type === 'others').pop().total, 0, 'turning the setting off clears the counter');
+    } finally {
+      settings.delete('otherWorkspaces');
+      othersListOutput = null;
+      settings.delete('crossWorkspace');
+      callerSession = null;
+      foreignStates = null;
+      warningAnswer = undefined;
+      captureOutput = 'terminal frame\n';
+      quickPickItems = null;
+      othersProvider.closeIpcServer();
+    }
+  }
+
+  // ---- the installable agentmux skill -----------------------------------------
+  {
+    const skillHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-skill-'));
+    const prior = { claude: process.env.CLAUDE_CONFIG_DIR, codex: process.env.CODEX_HOME };
+    process.env.CLAUDE_CONFIG_DIR = path.join(skillHome, 'claude');
+    process.env.CODEX_HOME = path.join(skillHome, 'codex');
+    const skillProvider = makeProvider();
+    try {
+      const text = agentmuxSkillText();
+      assert.ok(text.startsWith('---\nname: agentmux\n'), 'the front matter stays first');
+      assert.ok(text.includes(SKILL_MARKER) && text.includes(path.join(root, 'bin', 'agentmux')), 'the copy names this install\'s CLI');
+      assert.ok(!text.includes('<path-to-agentmux>'), 'and its MCP server path');
+
+      fs.mkdirSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true });
+      await skillProvider.installSkill();
+      assert.strictEqual(fs.readFileSync(skillPath('claude'), 'utf8'), text);
+      assert.ok(!fs.existsSync(skillPath('codex')), 'an agent with no config directory gets nothing created for it');
+      const entry = () => skillProvider.integrationCatalog().find((e) => e.id === 'skill-claude');
+      assert.strictEqual(entry().state, 'installed');
+
+      // A moved install (extension update) is refreshed; a user's own skill is not.
+      fs.writeFileSync(skillPath('claude'), text.replace(root, '/old/install'));
+      assert.strictEqual(entry().state, 'out of date');
+      refreshInstalledSkills();
+      assert.strictEqual(fs.readFileSync(skillPath('claude'), 'utf8'), text);
+      fs.mkdirSync(path.dirname(skillPath('codex')), { recursive: true });
+      fs.writeFileSync(skillPath('codex'), '# my own agentmux notes\n');
+      refreshInstalledSkills();
+      assert.strictEqual(ensureSkill('codex'), 'foreign');
+      assert.strictEqual(removeSkill('codex'), false);
+      assert.strictEqual(fs.readFileSync(skillPath('codex'), 'utf8'), '# my own agentmux notes\n', 'a skill AgentMux did not write is never overwritten or removed');
+
+      assert.strictEqual(removeSkill('claude'), true);
+      assert.ok(!fs.existsSync(path.dirname(skillPath('claude'))), 'removal takes the now-empty skill folder with it');
+    } finally {
+      for (const [key, name] of [['claude', 'CLAUDE_CONFIG_DIR'], ['codex', 'CODEX_HOME']]) {
+        if (prior[key] == null) delete process.env[name]; else process.env[name] = prior[key];
+      }
+      fs.rmSync(skillHome, { recursive: true, force: true });
+      skillProvider.closeIpcServer();
     }
   }
 
