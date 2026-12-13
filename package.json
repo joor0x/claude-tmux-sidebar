@@ -2,7 +2,7 @@
   "name": "claude-tmux-sidebar",
   "displayName": "AgentMux — Claude, Codex, OpenCode, Hermes, Pi, Antigravity & Devin in tmux",
   "description": "Seven agents, one terminal flow — plus free mode, which mirrors any tmux session you already have: switch fast and hand off work intelligently between Claude Code, Codex, OpenCode, Hermes, Pi, Google Antigravity and Devin in tmux.",
-  "version": "0.16.6",
+  "version": "0.17.0",
   "publisher": "Danesed",
   "license": "MIT",
   "icon": "icon.png",
@@ -392,6 +392,19 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "Keep Claude sessions connected to this window's IDE (requires the Claude Code extension). Launches wait for the window's IDE to be ready, and a session left disconnected by a window reload or editor restart is reconnected by running `/ide` in it, only while it is idle with an empty prompt."
+        },
+        "claudeTmux.remoteControl": {
+          "type": "array",
+          "default": [],
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "antigravity"
+            ]
+          },
+          "markdownDescription": "Agents that start and resume with Remote Control already on, so the session can be followed and driven from the web or mobile app. Claude gets `--remote-control \"<project> · <tab>\"`, Antigravity gets `--remote-control`. A `--remote-control` already present in the agent's own arguments is kept as is. Applies to sessions started or resumed after the change; running sessions are not restarted."
         },
         "claudeTmux.codexArgs": {
           "type": "string",

@@ -479,6 +479,9 @@ const BUILTIN_AGENTS = {
     resumeById: (id, args) => `claude --resume ${shellQuote(id)}${args ? ' ' + args : ''}`,
     resumeLatest: null, // the extension's own picker covers Claude
     launchArgs: claudeLaunchArgs,
+    // --remote-control takes an optional name; always pass one so the flag can
+    // never swallow whatever argument follows it.
+    remoteControl: (name) => `--remote-control ${shellQuote(name)}`,
     deleteConversation: async (id, cwd) => {
       const projectDir = getProjectDir(cwd);
       if (!projectDir || !id || id.includes('/') || id.includes('\\')) return false;
@@ -614,6 +617,7 @@ const BUILTIN_AGENTS = {
     resumeById: (id, args) => `agy --conversation ${shellQuote(id)}${args ? ' ' + args : ''}`,
     resumeLatest: (args) => `agy --continue${args ? ' ' + args : ''}`,
     launchArgs: antigravityLaunchArgs,
+    remoteControl: () => '--remote-control', // agy's flag takes no name
   },
   // Devin (Cognition). Uses JSON session indexing (`devin list --format json`),
   // native resume options (`devin -c` / `devin -r <id>`) and deletion (`devin rm --force`).
@@ -2742,13 +2746,34 @@ function piLaunchArgs() {
   return (cfg().get('piArgs') || '').trim();
 }
 
+// Remote Control at launch (claudeTmux.remoteControl lists the agent types).
+// Only agents whose CLI has a per-session flag carry `remoteControl` in the
+// registry; a listed agent without one is ignored. An explicit flag in the
+// user's own args wins: it is never added twice.
+function remoteControlEnabled(agent) {
+  const type = agentTypeOf(agent);
+  const list = cfg().get('remoteControl');
+  return !!type && Array.isArray(list) && list.includes(type) && !!AGENTS[type]?.remoteControl;
+}
+
+// What the session is called on the phone: the project, then which tab.
+function remoteControlName(agent) {
+  const inst = parseInstanceId(agent);
+  const spec = agentSpec(agent);
+  const folder = workspaceFolder();
+  const tab = `${spec?.label || agent}${inst?.instanceNum > 1 ? ` ${inst.instanceNum}` : ''}`;
+  return folder ? `${path.basename(folder)} · ${tab}` : tab;
+}
+
 function launchArgs(agent) {
   const spec = agentSpec(agent);
   if (!spec) return '';
   // Agents whose args need composition (hook/plugin wiring) carry a launcher
   // in the registry; everyone else is the plain argsSetting.
-  if (spec.launchArgs) return spec.launchArgs();
-  return (cfg().get(spec.argsSetting) || '').trim();
+  const args = spec.launchArgs ? spec.launchArgs() : (cfg().get(spec.argsSetting) || '').trim();
+  if (!remoteControlEnabled(agent) || /(?:^|\s)--remote-control(?:[\s=]|$)/.test(args)) return args;
+  const flag = spec.remoteControl(remoteControlName(agent));
+  return args ? `${args} ${flag}` : flag;
 }
 
 // tmux reports a pane's FOREGROUND PROCESS, which for several agents is not the
@@ -5725,7 +5750,7 @@ class ClaudeTmuxView {
     if (createNew) {
       const inst = await this.allocateNewInstance(type);
       if (!inst) return;
-      await this.createSession(inst.id, spec.resumeById(id, launchArgs(type), workspaceFolder()));
+      await this.createSession(inst.id, spec.resumeById(id, launchArgs(inst.id), workspaceFolder()));
       return;
     }
     await this.replaceSession(agent, spec.resumeById(id, launchArgs(agent), workspaceFolder()), 'Resume');
@@ -6383,7 +6408,7 @@ class ClaudeTmuxView {
       return this.activateSession(agent);
     }
     if (type === 'codex') await this.warnCodexRuleConflict();
-    const args = launchArgs(type);
+    const args = launchArgs(agent);
     const command = `${spec.command}${args ? ' ' + args : ''}`;
     const s = await this.sessionNameForInstance(agent);
     const existing = await agentSessionInfo(agent, s);
@@ -7066,7 +7091,7 @@ class ClaudeTmuxView {
     if (type === 'codex') await this.warnCodexRuleConflict();
     const s = await this.sessionNameForInstance(agent);
     if (!await sessionBelongsToWorkspace(s)) return this.startSession(agent);
-    const args = launchArgs(type);
+    const args = launchArgs(agent);
     const command = `${spec.command}${args ? ' ' + args : ''}`;
     await this.replaceSession(agent, command, 'Restart');
   }
@@ -7990,10 +8015,10 @@ class ClaudeTmuxView {
       if (createNew) {
         const inst = await this.allocateNewInstance(type);
         if (!inst) return;
-        await this.createSession(inst.id, spec.resumeLatest(launchArgs(type), workspaceFolder()));
+        await this.createSession(inst.id, spec.resumeLatest(launchArgs(inst.id), workspaceFolder()));
         return;
       }
-      await this.replaceSession(agent, spec.resumeLatest(launchArgs(type), workspaceFolder()), 'Resume');
+      await this.replaceSession(agent, spec.resumeLatest(launchArgs(agent), workspaceFolder()), 'Resume');
       return;
     }
     const sessions = await vscode.window.withProgress(
@@ -9151,6 +9176,12 @@ function activate(context) {
       }
       if (e.affectsConfiguration('claudeTmux.enabledAgents') && enabledAgentsChanged()) {
         provider.offerReload('The AgentMux enabled agents list changed.');
+      }
+      if (e.affectsConfiguration('claudeTmux.remoteControl')) {
+        // Restarting would start a new conversation, so running sessions are left alone.
+        vscode.window.showInformationMessage(
+          'AgentMux: Remote Control at launch applies to sessions started or resumed from now on. Running sessions are not restarted.'
+        );
       }
       if (e.affectsConfiguration('claudeTmux.ideAutoConnect')) {
         provider.stopIdeLoop();

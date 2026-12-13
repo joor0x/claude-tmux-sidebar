@@ -929,6 +929,33 @@ async function run() {
   assert.strictEqual(AGENTS.antigravity.defaultPrefix, 'tmux_agy_');
   assert.strictEqual(launchArgs('antigravity'), '--dangerously-skip-permissions');
   assert.strictEqual(AGENTS.antigravity.resumeById('abc-1', '--x'), "agy --conversation 'abc-1' --x");
+
+  // ---- Remote Control at launch -------------------------------------------------
+  {
+    const folder = path.basename(workspace);
+    const claudeBase = launchArgs('claude');
+    settings.set('remoteControl', ['claude', 'antigravity', 'codex']);
+    assert.strictEqual(launchArgs('antigravity'), '--dangerously-skip-permissions --remote-control');
+    assert.strictEqual(launchArgs('claude'), `${claudeBase ? claudeBase + ' ' : ''}--remote-control '${folder} · Claude'`);
+    assert.ok(launchArgs('claude-2').endsWith(`--remote-control '${folder} · Claude 2'`), 'extra instances are named by their tab number');
+    settings.delete('remoteControl');
+    const codexBase = launchArgs('codex');
+    settings.set('remoteControl', ['codex']);
+    assert.strictEqual(launchArgs('codex'), codexBase, 'an agent without a per-session flag ignores the setting');
+    settings.set('remoteControl', ['claude', 'antigravity']);
+    settings.set('antigravityArgs', '--remote-control --sandbox');
+    assert.strictEqual(launchArgs('antigravity'), '--remote-control --sandbox', 'an explicit flag is never added twice');
+    settings.set('antigravityArgs', '--dangerously-skip-permissions');
+    const previousClaudeArgs = settings.get('claudeArgs');
+    settings.set('claudeArgs', '--remote-control-session-name-prefix box');
+    assert.ok(launchArgs('claude').includes(' --remote-control \''), 'the name-prefix option is not mistaken for the flag');
+    if (previousClaudeArgs === undefined) settings.delete('claudeArgs'); else settings.set('claudeArgs', previousClaudeArgs);
+    vscode.workspace.workspaceFolders[0].uri.fsPath = "/tmp/it's here";
+    assert.ok(launchArgs('claude').endsWith(`--remote-control 'it'"'"'s here · Claude'`), 'the name is shell-quoted');
+    vscode.workspace.workspaceFolders[0].uri.fsPath = workspace;
+    settings.delete('remoteControl');
+    assert.strictEqual(launchArgs('antigravity'), '--dangerously-skip-permissions');
+  }
   assert.strictEqual(AGENTS.antigravity.resumeLatest('--x'), 'agy --continue --x');
   assert.strictEqual(AGENTS.antigravity.listSessions, null, 'Antigravity keeps no readable per-folder transcripts');
 

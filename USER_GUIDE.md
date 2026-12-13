@@ -105,6 +105,22 @@ rename it, or click `×` on hover to kill only that instance.
 Clicking the other tab changes only the mirror target. It does not stop, detach
 or restart either agent. The last selected tab is restored after reload.
 
+### Remote Control from launch
+
+Set `claudeTmux.remoteControl` to the agents that should start with Remote
+Control already on, for example `["claude", "antigravity"]`:
+
+- **Claude** starts and resumes with `--remote-control "<project> · <tab>"`, so
+  each tab shows up under its own name (`myrepo · Claude`, `myrepo · Claude 2`).
+- **Antigravity** starts and resumes with `agy --remote-control`.
+- A `--remote-control` you already put in `claudeArgs` / `antigravityArgs` is
+  kept as is and nothing is added.
+- The setting applies to sessions started or resumed after you change it;
+  running sessions are not restarted. In a running Claude session you can type
+  `/remote-control` yourself.
+- Codex is not covered: its remote control is a machine-wide daemon
+  (`codex remote-control start`), not a per-session option.
+
 ### Pasting and dropping images
 
 - **Clipboard paste (`Ctrl+V` / `Cmd+V`)**: when the clipboard holds an image
