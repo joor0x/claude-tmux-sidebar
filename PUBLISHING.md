@@ -2,8 +2,29 @@
 
 ## 0. Verify package metadata
 
-`package.json` currently uses publisher `Danesed` and the
-`Danesed/claude-tmux-sidebar` repository. Confirm those values before release.
+This is a fork of `Danesed/claude-tmux-sidebar`, published as
+`joor0x.claude-tmux-sidebar` from the `joor0x/claude-tmux-sidebar` repository.
+
+## Releasing (automated)
+
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which checks, packages,
+attaches the `.vsix` to a GitHub Release and publishes it to the Visual Studio
+Marketplace (VS Code) and Open VSX (VSCodium / Cursor).
+
+```bash
+npm version minor -m "chore: release %s"   # bumps package.json and tags vX.Y.Z
+git push --follow-tags
+```
+
+One-time setup: create the `joor0x` publisher (section 2) and the `joor0x`
+Open VSX namespace (section 4), then store the tokens as repository secrets:
+
+```bash
+gh secret set VSCE_PAT -R joor0x/claude-tmux-sidebar
+gh secret set OVSX_PAT -R joor0x/claude-tmux-sidebar
+```
+
+The sections below describe the manual equivalent.
 
 ## 1. Publish the source on GitHub
 
@@ -11,7 +32,7 @@
 cd claude-tmux-sidebar
 git add -A && git commit -m "AgentMux v0.9.0"
 git branch -M main
-git remote add origin https://github.com/Danesed/claude-tmux-sidebar.git
+git remote add origin https://github.com/joor0x/claude-tmux-sidebar.git
 git push -u origin main
 ```
 

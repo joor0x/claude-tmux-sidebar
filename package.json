@@ -1,9 +1,9 @@
 {
   "name": "claude-tmux-sidebar",
-  "displayName": "AgentMux — Claude, Codex, OpenCode, Hermes, Pi, Antigravity & Devin in tmux",
+  "displayName": "AgentMux (joor0x fork) — Claude, Codex, OpenCode, Hermes, Pi, Antigravity & Devin in tmux",
   "description": "Seven agents, one terminal flow — plus free mode, which mirrors any tmux session you already have: switch fast and hand off work intelligently between Claude Code, Codex, OpenCode, Hermes, Pi, Google Antigravity and Devin in tmux.",
   "version": "0.17.0",
-  "publisher": "Danesed",
+  "publisher": "joor0x",
   "license": "MIT",
   "icon": "icon.png",
   "engines": {
@@ -40,12 +40,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/Danesed/claude-tmux-sidebar"
+    "url": "https://github.com/joor0x/claude-tmux-sidebar"
   },
   "bugs": {
-    "url": "https://github.com/Danesed/claude-tmux-sidebar/issues"
+    "url": "https://github.com/joor0x/claude-tmux-sidebar/issues"
   },
-  "homepage": "https://github.com/Danesed/claude-tmux-sidebar#readme",
+  "homepage": "https://github.com/joor0x/claude-tmux-sidebar#readme",
   "activationEvents": [],
   "main": "./extension.js",
   "bin": {
