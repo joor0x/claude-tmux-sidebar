@@ -19,6 +19,7 @@ let captureResponder = null; // (args) => frame, for multi-step screen flows
 let opencodeSessionsJson = null;
 let hermesSessionsTable = null;
 let devinSessionsJson = null;
+let agyConversationsTable = null;
 let warningAnswer;
 let quickPickAnswer;
 let quickPickItems = null;
@@ -84,6 +85,13 @@ function execFile(command, args, options, callback) {
     }
     if (args[0] === 'rm') {
       return callback(null, 'Session deleted.\n', '');
+    }
+    return callback(null, '', '');
+  }
+  if (command === 'agy') {
+    if (args[0] === 'conversations' && args[1] === 'list') {
+      if (agyConversationsTable == null) return callback(new Error('agy not installed'), '', '');
+      return callback(null, agyConversationsTable, '');
     }
     return callback(null, '', '');
   }
@@ -271,7 +279,8 @@ const {
   explainDetection, DETECTION_REGIONS, OPENCODE_PLUGIN, ensureOpencodePlugin, removeOpencodePlugin,
   opencodePluginPath, AGENT_PRESETS, setTmuxTimeouts, limitWindow, extractLimitWindows,
   rateLimitsFromRollout, userHasClaudeStatusline, ensureStateHookAssets, limitsFromCodexbar,
-  limitsFromAgy, limitsFromClaudeOauth, agyWindowMinutes, claudePromptHasDraft,
+  limitsFromAgy, limitsFromClaudeOauth, agyWindowMinutes, parseAgyConversationsList,
+  agyConversationIdForPanePid, resolveAgyPaneTitle, setAgyProcRoot, claudePromptHasDraft,
   idePickerOptions, readIdeLocks, lockCoversPath, lockMatchesFolders, parseOtherAgents,
   summarizeOtherAgents, skillPath, agentmuxSkillText, ensureSkill, removeSkill,
   refreshInstalledSkills, SKILL_MARKER,
@@ -3521,6 +3530,74 @@ async function run() {
       }
       fs.rmSync(skillHome, { recursive: true, force: true });
       skillProvider.closeIpcServer();
+    }
+  }
+
+  // ---- Antigravity pane-title fallback --------------------------------------
+  {
+    const longTitle = 'A'.repeat(150);
+    const sampleTable = [
+      'Saved conversations: 4 (total 33.7 MB)',
+      '',
+      'ID                                    SIZE      MODIFIED          STATUS  TITLE',
+      'bd4f7612-b4f8-450e-a188-ce52a1d86a1b  32.5 MB   2026-12-14 15:48  active  AntiGravity Tab Subtitle Issue',
+      '4fb33716-b99e-417d-bc45-e3041dbc3f23  928.0 KB  2026-12-13 22:33  active  Generar ElvsiX Más Reciente',
+      '6fe2a6a5-c204-4ab5-83f6-eb7901b13d9c  416.0 KB  2026-12-08 22:23  idle    (untitled)',
+      `11111111-2222-3333-4444-555555555555  48.0 KB   2026-12-08 22:23  idle    ${longTitle}`,
+    ].join('\n');
+    const parsed = parseAgyConversationsList(sampleTable);
+    assert.strictEqual(parsed.get('bd4f7612-b4f8-450e-a188-ce52a1d86a1b'), 'AntiGravity Tab Subtitle Issue');
+    assert.strictEqual(parsed.get('4fb33716-b99e-417d-bc45-e3041dbc3f23'), 'Generar ElvsiX Más Reciente');
+    assert.strictEqual(parsed.has('6fe2a6a5-c204-4ab5-83f6-eb7901b13d9c'), false, '(untitled) is ignored');
+    assert.strictEqual(parsed.get('11111111-2222-3333-4444-555555555555').length, 120, 'long titles are capped at 120 chars');
+
+    const fakeProc = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-agy-proc-'));
+    try {
+      // Pane shell (1001) -> child agy process (1002) holding presence lock.
+      fs.mkdirSync(path.join(fakeProc, '1001', 'task', '1001'), { recursive: true });
+      fs.mkdirSync(path.join(fakeProc, '1001', 'fd'), { recursive: true });
+      fs.writeFileSync(path.join(fakeProc, '1001', 'task', '1001', 'children'), '1002\n');
+      fs.mkdirSync(path.join(fakeProc, '1002', 'fd'), { recursive: true });
+      fs.symlinkSync('/home/u/.gemini/antigravity-cli/presence/bd4f7612-b4f8-450e-a188-ce52a1d86a1b.lock',
+        path.join(fakeProc, '1002', 'fd', '48'));
+      // Direct agy process (2001) without a wrapper shell.
+      fs.mkdirSync(path.join(fakeProc, '2001', 'fd'), { recursive: true });
+      fs.symlinkSync('/home/u/.gemini/antigravity-cli/presence/4fb33716-b99e-417d-bc45-e3041dbc3f23.lock',
+        path.join(fakeProc, '2001', 'fd', '18'));
+
+      assert.strictEqual(agyConversationIdForPanePid('1001', fakeProc), 'bd4f7612-b4f8-450e-a188-ce52a1d86a1b');
+      assert.strictEqual(agyConversationIdForPanePid('2001', fakeProc), '4fb33716-b99e-417d-bc45-e3041dbc3f23');
+      assert.strictEqual(agyConversationIdForPanePid('not-a-pid', fakeProc), '');
+      assert.strictEqual(agyConversationIdForPanePid('9999', fakeProc), '');
+
+      setAgyProcRoot(fakeProc);
+      agyConversationsTable = sampleTable;
+      const beforeCalls = calls.filter((c) => c.command === 'agy').length;
+      assert.strictEqual(await resolveAgyPaneTitle('1001'), 'AntiGravity Tab Subtitle Issue');
+      assert.strictEqual(await resolveAgyPaneTitle('2001'), 'Generar ElvsiX Más Reciente',
+        'second tab reads from the shared cache without re-running agy');
+      assert.strictEqual(calls.filter((c) => c.command === 'agy').length, beforeCalls + 1);
+
+      // End-to-end pollPresence: when tmux pane_title is the hostname, Antigravity
+      // picks up its conversation title; when tmux already has a real title, it wins.
+      const agyProvider = makeProvider();
+      const prevInfo = agentInfoOutput;
+      try {
+        agentInfoOutput = `antigravity\t1\tagy\t1700000000\tgen-a\t\t\t\t1001\t99\t0\t\t${os.hostname()}\n`;
+        await agyProvider.pollPresence(true);
+        assert.strictEqual(agyProvider.agentState.antigravity.paneTitle, 'AntiGravity Tab Subtitle Issue');
+
+        agentInfoOutput = 'antigravity\t1\tagy\t1700000000\tgen-a\t\t\t\t1001\t99\t0\t\tNative OSC Title\n';
+        await agyProvider.pollPresence(true);
+        assert.strictEqual(agyProvider.agentState.antigravity.paneTitle, 'Native OSC Title');
+      } finally {
+        agentInfoOutput = prevInfo;
+        agyProvider.closeIpcServer();
+      }
+    } finally {
+      agyConversationsTable = null;
+      setAgyProcRoot('/proc');
+      fs.rmSync(fakeProc, { recursive: true, force: true });
     }
   }
 

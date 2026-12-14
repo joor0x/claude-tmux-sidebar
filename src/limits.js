@@ -195,6 +195,132 @@ function execAgyUsage() {
   });
 }
 
+// ---- Antigravity pane-title fallback ----------------------------------------
+// `agy` does not emit OSC title updates, so tmux leaves #{pane_title} at the
+// host name and the tab subtitle stays blank. Each live `agy` process holds an
+// open lock under ~/.gemini/antigravity-cli/presence/<uuid>.lock; matching that
+// FD against the pane's process tree maps every Antigravity tab (including
+// multiple instances in one workspace) to its exact conversation ID, and a
+// cached `agy conversations list --limit 0` supplies its auto-generated title.
+const AGY_TITLES_TTL_MS = 15000;
+const AGY_TITLES_RETRY_MS = 5000;
+const AGY_LOCK_RE = /[\\/]presence[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.lock$/i;
+let agyTitlesCache = new Map();
+let agyTitlesFetchedAt = 0;
+let agyTitlesPending = null;
+let agyProcRoot = '/proc';
+
+function setAgyProcRoot(root) {
+  agyProcRoot = root || '/proc';
+  agyTitlesCache = new Map();
+  agyTitlesFetchedAt = 0;
+  agyTitlesPending = null;
+}
+
+function readProcChildren(pid, procRoot) {
+  try {
+    const raw = fs.readFileSync(path.join(procRoot, pid, 'task', pid, 'children'), 'utf8').trim();
+    return raw ? raw.split(/\s+/).filter((p) => /^\d+$/.test(p)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function agyConversationIdForPanePid(panePid, procRoot = agyProcRoot) {
+  const rootPid = String(panePid || '').trim();
+  if (!/^\d+$/.test(rootPid)) return '';
+  if (procRoot === '/proc' && process.platform !== 'linux') return '';
+  // Walk at most depth 2 (pane shell -> agy, or wrapper -> agy), bounded to 16 PIDs.
+  const queue = [{ pid: rootPid, depth: 0 }];
+  const seen = new Set([rootPid]);
+  while (queue.length) {
+    const { pid, depth } = queue.shift();
+    try {
+      const fds = fs.readdirSync(path.join(procRoot, pid, 'fd'));
+      for (const fd of fds) {
+        let target;
+        try { target = fs.readlinkSync(path.join(procRoot, pid, 'fd', fd)); } catch { continue; }
+        const match = AGY_LOCK_RE.exec(target);
+        if (match) return match[1].toLowerCase();
+      }
+    } catch { /* process exited or unreadable */ }
+    if (depth < 2) {
+      for (const child of readProcChildren(pid, procRoot)) {
+        if (!seen.has(child) && seen.size < 16) {
+          seen.add(child);
+          queue.push({ pid: child, depth: depth + 1 });
+        }
+      }
+    }
+  }
+  return '';
+}
+
+function parseAgyConversationsList(text) {
+  const titles = new Map();
+  if (!text) return titles;
+  let titleCol = -1;
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    if (!line) continue;
+    if (titleCol < 0 && /^ID\s+SIZE\s+MODIFIED\s+STATUS\s+TITLE\b/i.test(line)) {
+      titleCol = line.indexOf('TITLE');
+      continue;
+    }
+    const idMatch = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s+/i.exec(line);
+    if (!idMatch) continue;
+    const id = idMatch[1].toLowerCase();
+    let title = '';
+    const rowMatch = /^[0-9a-f-]+\s+\S+(?:\s+[A-Za-z]+)?\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?\s+\S+\s+(.+)$/i.exec(line);
+    if (rowMatch) {
+      title = rowMatch[1].trim();
+    } else if (titleCol > 0 && line.length > titleCol) {
+      title = line.slice(titleCol).trim();
+    }
+    if (!title || /^\(untitled\)$/i.test(title)) continue;
+    titles.set(id, title.slice(0, 120));
+  }
+  return titles;
+}
+
+function execAgyConversationsList() {
+  return new Promise((resolve) => {
+    try {
+      execFile('agy', ['conversations', 'list', '--limit', '0'],
+        { timeout: 5000, maxBuffer: 2 * 1024 * 1024, cwd: os.tmpdir() },
+        (err, stdout) => resolve(err ? '' : stdout));
+    } catch {
+      resolve('');
+    }
+  });
+}
+
+async function resolveAgyPaneTitle(panePid) {
+  const convId = agyConversationIdForPanePid(panePid);
+  if (!convId) return '';
+  const now = Date.now();
+  const cached = agyTitlesCache.get(convId) || '';
+  const stale = now - agyTitlesFetchedAt >= AGY_TITLES_TTL_MS;
+  const retryMissing = !cached && now - agyTitlesFetchedAt >= AGY_TITLES_RETRY_MS;
+  if (stale || retryMissing) {
+    if (!agyTitlesPending) {
+      agyTitlesPending = execAgyConversationsList()
+        .then((out) => {
+          const parsed = parseAgyConversationsList(out);
+          // Keep last known titles on transient failure/empty output.
+          if (out) agyTitlesCache = parsed;
+          agyTitlesFetchedAt = Date.now();
+          return agyTitlesCache;
+        })
+        .finally(() => { agyTitlesPending = null; });
+    }
+    // Serve cached titles immediately without stalling the poll tick; await
+    // only on a cache miss so a newly-detected tab gets its title right away.
+    if (!cached) await agyTitlesPending;
+  }
+  return agyTitlesCache.get(convId) || '';
+}
+
 // One small GET to the provider's own API, JSON out or null. 64 KB cap — a
 // usage payload is a few hundred bytes; anything bigger is a redirect or an
 // error page we don't want in the parser.
@@ -316,6 +442,7 @@ function execCodexbarJson() {
 
 module.exports = {
   limitWindow, extractLimitWindows, rateLimitsFromRollout, readCodexRateLimits, readClaudeStatusLimits,
-  agyWindowMinutes, limitsFromAgy, execAgyUsage, limitsFromClaudeOauth, readClaudeOauthLimits,
+  agyWindowMinutes, limitsFromAgy, execAgyUsage, setAgyProcRoot, agyConversationIdForPanePid,
+  parseAgyConversationsList, resolveAgyPaneTitle, limitsFromClaudeOauth, readClaudeOauthLimits,
   limitsFromCodexbar, execCodexbarJson,
 };

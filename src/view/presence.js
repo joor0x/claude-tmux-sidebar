@@ -13,7 +13,8 @@ const { getProjectDir, listSessions } = require('../history');
 const { AGENT_IDS, agentTypeOf, normalizedWorkspace } = require('../agents');
 const { sessionName } = require('../sessions');
 const { META_SENTINEL, META_FORMAT, splitFusedCapture } = require('../frames');
-const { agentSessionInfo } = require('../launch');
+const { paneLooksLikeAgent, agentSessionInfo } = require('../launch');
+const { resolveAgyPaneTitle } = require('../limits');
 
 module.exports = {
   startPresenceLoop() {
@@ -74,7 +75,11 @@ module.exports = {
         if (info.hookSessionId) state.hookSessionId = info.hookSessionId;
         // The pane title came free with the presence read. Hosts that never set
         // one leave it at the machine name, which is noise, not a summary.
-        const paneTitle = present && info.title && info.title !== hostname ? info.title.slice(0, 120) : '';
+        let paneTitle = present && info.title && info.title !== hostname ? info.title.slice(0, 120) : '';
+        if (!paneTitle && present && info.panePid
+          && (agentTypeOf(agent) === 'antigravity' || paneLooksLikeAgent('antigravity', info.command))) {
+          paneTitle = await resolveAgyPaneTitle(info.panePid);
+        }
         if (paneTitle !== state.paneTitle) { state.paneTitle = paneTitle; changed = true; }
         const paneMode = present ? (info.paneMode || '') : '';
         if (paneMode !== state.paneMode) { state.paneMode = paneMode; changed = true; }
