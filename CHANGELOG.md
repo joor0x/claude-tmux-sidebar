@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.17.0
+
+Agents across workspaces, keyboard navigation between agents, and IDE and Remote Control wiring for Claude sessions. Internally, `extension.js` is now split into modules and checked by CI.
 
 ### Added
 
@@ -20,6 +22,7 @@
 - **Go to agent…** (`claudeTmux.pickAgent`, `Ctrl/Cmd+Shift+Alt+G`). One picker with every running agent in this workspace (status, last tool, conversation title, and the number `jumpAgent` uses), *Start a new agent…*, and the agents in other workspaces, which get the usual mirror / open-folder choice.
 - **Default keys for getting around**, all in the `Ctrl/Cmd+Shift+Alt` family next to the existing `…+A`: `J` / `K` next and previous agent, `L` back to the last one, `1…9` the Nth running agent, `N` new instance. The mirror now leaves that whole chord family to the workbench, so the keys work while you are typing to an agent.
 - **Tab subtitles** (`claudeTmux.tabSubtitles`, off by default). Shows each tab's short description — the conversation summary the agent writes into its tmux pane title, until now only in the tooltip — as a second line under the tab name. Hidden when the tab is too narrow for its label; toggles live, no reload.
+- **Antigravity tabs get a subtitle too.** `agy` never sets a terminal title, so its tabs had no description. AgentMux now finds each tab's conversation from the presence lock the `agy` process holds open, and takes its title from `agy conversations list` (cached for 15 s and shared by every tab). Several Antigravity instances in one workspace each get their own title, and a real pane title still takes precedence. Linux only, because the lookup reads `/proc`.
 
 ### Internal
 
