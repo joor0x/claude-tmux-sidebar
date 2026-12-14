@@ -209,19 +209,12 @@ const vscode = {
   Uri: { joinPath: (...parts) => parts.join('/') },
 };
 
-const source = fs.readFileSync(path.join(root, 'extension.js'), 'utf8')
-  + '\nmodule.exports.__test = { ClaudeTmuxView, sessionName, accentChannels, derivedAccent, derivedMark, decodeEscapes, AGENT_DETECTION, paneIdentity, identityMatches, STATE_HOOK_SCRIPT, setStateHookDir, codexHookArgs, tomlString, listPiSessions, piSessionDir, piExtensionPath, ensurePiExtension, removePiExtension, PI_EXTENSION, customAgentSpecs, registerCustomAgents, freeAgentId, mirroredSessionNames, baseSessionName, baseSessionNameForInstance, parseInstanceId, agentTypeOf, agentSpec, formatInstanceId, matchSessionToAgentType, formatTerminalPath, uriToHostPath, setMirrorStore, mirroredAgentEntries, codexLaunchArgs, CODEX_CLAUDE_RULES, agentSessionInfo, extractMarkedBlock, sourceHandoffPrompt, findingsPrompt, splitFusedCapture, diffFrameLines, TmuxControlClient, listCodexSessions, readFirstJsonLine, TranscriptTail, listSessions, AGENTS, AGENT_IDS, BUILTIN_AGENTS, BUILTIN_AGENT_IDS, DEFAULT_ENABLED_AGENTS, normalizedEnabledAgents, rebuildAgentRegistry, enabledAgentsChanged, launchArgs, paneLooksLikeAgent, listOpencodeSessions, listHermesSessions, listDevinSessions, devinLaunchArgs, hermesProfileSlug, hermesProfileHome, ensureHermesProfile, launchEnvPrefix, detectionRules, detectState, detectionContext, isRuleLine, explainDetection, DETECTION_REGIONS, OPENCODE_PLUGIN, ensureOpencodePlugin, removeOpencodePlugin, opencodePluginPath, AGENT_PRESETS, promptAddAgentPreset, setTmuxTimeouts, limitWindow, extractLimitWindows, rateLimitsFromRollout, STATUSLINE_SCRIPT, userHasClaudeStatusline, ensureStateHookAssets, limitsFromCodexbar, limitsFromAgy, limitsFromClaudeOauth, agyWindowMinutes, claudePromptHasDraft, idePickerOptions, readIdeLocks, lockCoversPath, lockMatchesFolders, parseOtherAgents, summarizeOtherAgents, skillPath, agentmuxSkillText, ensureSkill, removeSkill, refreshInstalledSkills, SKILL_MARKER };';
-const moduleUnderTest = { exports: {} };
-const sandbox = {
-  module: moduleUnderTest,
-  exports: moduleUnderTest.exports,
-  require(id) {
-    if (id === 'vscode') return vscode;
-    if (id === 'child_process') return { execFile };
-    return require(id);
-  },
-  __dirname: root,
-  __filename: path.join(root, 'extension.js'),
+// The extension is a set of CommonJS modules (extension.js + src/). They are
+// loaded here by a small loader instead of Node's own so that every module
+// sees the mocked `vscode` and `child_process`, and all of them run in ONE vm
+// context: objects cross module boundaries constantly, and a context per module
+// would give each its own Map/Array/Promise.
+const context = vm.createContext({
   Buffer,
   console,
   process,
@@ -229,9 +222,60 @@ const sandbox = {
   clearTimeout,
   setInterval,
   clearInterval,
-};
-vm.runInNewContext(source, sandbox, { filename: 'extension.js' });
-const { ClaudeTmuxView, sessionName, accentChannels, derivedAccent, derivedMark, decodeEscapes, AGENT_DETECTION, paneIdentity, identityMatches, STATE_HOOK_SCRIPT, setStateHookDir, codexHookArgs, tomlString, listPiSessions, piSessionDir, piExtensionPath, ensurePiExtension, removePiExtension, PI_EXTENSION, customAgentSpecs, registerCustomAgents, freeAgentId, mirroredSessionNames, baseSessionName, baseSessionNameForInstance, parseInstanceId, agentTypeOf, agentSpec, formatInstanceId, matchSessionToAgentType, formatTerminalPath, uriToHostPath, setMirrorStore, mirroredAgentEntries, codexLaunchArgs, CODEX_CLAUDE_RULES, agentSessionInfo, extractMarkedBlock, sourceHandoffPrompt, findingsPrompt, splitFusedCapture, diffFrameLines, TmuxControlClient, listCodexSessions, readFirstJsonLine, TranscriptTail, listSessions, AGENTS, AGENT_IDS, BUILTIN_AGENTS, BUILTIN_AGENT_IDS, DEFAULT_ENABLED_AGENTS, normalizedEnabledAgents, rebuildAgentRegistry, enabledAgentsChanged, launchArgs, paneLooksLikeAgent, listOpencodeSessions, listHermesSessions, listDevinSessions, devinLaunchArgs, hermesProfileSlug, hermesProfileHome, ensureHermesProfile, launchEnvPrefix, detectionRules, detectState, detectionContext, isRuleLine, explainDetection, DETECTION_REGIONS, OPENCODE_PLUGIN, ensureOpencodePlugin, removeOpencodePlugin, opencodePluginPath, AGENT_PRESETS, promptAddAgentPreset, setTmuxTimeouts, limitWindow, extractLimitWindows, rateLimitsFromRollout, STATUSLINE_SCRIPT, userHasClaudeStatusline, ensureStateHookAssets, limitsFromCodexbar, limitsFromAgy, limitsFromClaudeOauth, agyWindowMinutes, claudePromptHasDraft, idePickerOptions, readIdeLocks, lockCoversPath, lockMatchesFolders, parseOtherAgents, summarizeOtherAgents, skillPath, agentmuxSkillText, ensureSkill, removeSkill, refreshInstalledSkills, SKILL_MARKER } = moduleUnderTest.exports.__test;
+});
+const loadedModules = new Map();
+function loadModule(file) {
+  const cached = loadedModules.get(file);
+  if (cached) return cached.exports;
+  const mod = { exports: {} };
+  loadedModules.set(file, mod);
+  const wrapper = vm.runInContext(
+    `(function (module, exports, require, __dirname, __filename) {${fs.readFileSync(file, 'utf8')}\n})`,
+    context,
+    { filename: file }
+  );
+  const localRequire = (id) => {
+    if (id === 'vscode') return vscode;
+    if (id === 'child_process') return { execFile };
+    if (id.startsWith('.')) return loadModule(require.resolve(path.resolve(path.dirname(file), id)));
+    return require(id);
+  };
+  wrapper(mod, mod.exports, localRequire, path.dirname(file), file);
+  return mod.exports;
+}
+loadModule(path.join(root, 'extension.js'));
+// Tests reach for internals by name, wherever they live: a name is exported by
+// exactly one module, so the union of every module's exports is unambiguous.
+const internals = {};
+for (const [file, mod] of loadedModules) {
+  if (file === path.join(root, 'extension.js')) continue;
+  for (const [name, value] of Object.entries(mod.exports)) {
+    assert.ok(!(name in internals), `${name} is exported by two modules`);
+    internals[name] = value;
+  }
+}
+// Source-level assertions read the extension as one text, as when it was one file.
+const source = [...loadedModules.keys()].map((file) => fs.readFileSync(file, 'utf8')).join('\n');
+const {
+  ClaudeTmuxView, sessionName, accentChannels, derivedAccent, derivedMark, paneIdentity,
+  identityMatches, STATE_HOOK_SCRIPT, setStateHookDir, codexHookArgs, tomlString, listPiSessions,
+  piSessionDir, piExtensionPath, ensurePiExtension, removePiExtension, PI_EXTENSION,
+  customAgentSpecs, registerCustomAgents, freeAgentId, mirroredSessionNames, baseSessionName,
+  baseSessionNameForInstance, parseInstanceId, agentTypeOf, agentSpec, formatInstanceId,
+  matchSessionToAgentType, formatTerminalPath, uriToHostPath, setMirrorStore, codexLaunchArgs,
+  CODEX_CLAUDE_RULES, agentSessionInfo, extractMarkedBlock, sourceHandoffPrompt, findingsPrompt,
+  splitFusedCapture, diffFrameLines, TmuxControlClient, listCodexSessions, readFirstJsonLine,
+  TranscriptTail, listSessions, AGENTS, AGENT_IDS, BUILTIN_AGENT_IDS, DEFAULT_ENABLED_AGENTS,
+  rebuildAgentRegistry, enabledAgentsChanged, launchArgs, paneLooksLikeAgent, listOpencodeSessions,
+  listHermesSessions, listDevinSessions, detectionRules, detectState, detectionContext, isRuleLine,
+  explainDetection, DETECTION_REGIONS, OPENCODE_PLUGIN, ensureOpencodePlugin, removeOpencodePlugin,
+  opencodePluginPath, AGENT_PRESETS, setTmuxTimeouts, limitWindow, extractLimitWindows,
+  rateLimitsFromRollout, userHasClaudeStatusline, ensureStateHookAssets, limitsFromCodexbar,
+  limitsFromAgy, limitsFromClaudeOauth, agyWindowMinutes, claudePromptHasDraft,
+  idePickerOptions, readIdeLocks, lockCoversPath, lockMatchesFolders, parseOtherAgents,
+  summarizeOtherAgents, skillPath, agentmuxSkillText, ensureSkill, removeSkill,
+  refreshInstalledSkills, SKILL_MARKER,
+} = internals;
 
 function makeProvider() {
   const provider = new ClaudeTmuxView({
@@ -1866,7 +1910,7 @@ async function run() {
   assert.ok(AGENT_IDS.some((id) => AGENTS[id].custom), 'a custom agent is registered at this point');
   assert.match(markup, /data-action="removeCustomAgent"/,
     'and Remove appears alongside it');
-  const sourceOfHtml = fs.readFileSync(path.join(root, 'extension.js'), 'utf8');
+  const sourceOfHtml = fs.readFileSync(path.join(root, 'src', 'view', 'html.js'), 'utf8');
   assert.match(sourceOfHtml, /roster\.some\(\(a\) => a\.custom\)/,
     'Remove is conditional: with nothing to remove the entry is not rendered');
 
@@ -2256,6 +2300,7 @@ async function run() {
     nav.agentState.opencode.present = false;
     nav.activeAgent = 'claude';
     assert.notStrictEqual(await nav.gotoLastAgent(), 'opencode', 'a stopped agent is never a toggle target');
+
   }
 
   // ---- scriptable surface ----------------------------------------------------------------

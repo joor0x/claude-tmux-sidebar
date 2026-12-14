@@ -19,6 +19,10 @@
 - **Install the agentmux skill** (*AgentMux: Install the agentmux skill for Claude Code and Codex*). Writes `skills/agentmux/SKILL.md` into `~/.claude` and `~/.codex` (whichever exist; `CLAUDE_CONFIG_DIR` / `CODEX_HOME` are honoured), with the CLI and MCP server paths of this install filled in, so an agent can use `agentmux` without it being on PATH. The copy is refreshed on activation when an update moves the extension, it appears under *Agent integrations* (install, remove, reveal), and *Remove agent integrations* deletes it. A skill of that name that AgentMux did not write is never overwritten or removed.
 - **Tab subtitles** (`claudeTmux.tabSubtitles`, off by default). Shows each tab's short description — the conversation summary the agent writes into its tmux pane title, until now only in the tooltip — as a second line under the tab name. Hidden when the tab is too narrow for its label; toggles live, no reload.
 
+### Internal
+
+- **`extension.js` is split into modules under `src/`.** The 9,400-line file is now a 140-line entry point plus 31 modules, one per concern (`tmux`, `agents`, `detection`, `sessions`, `launch`, `history`, `limits`, …); the view provider's 181 methods live in `src/view/`, grouped by feature and installed on the class prototype. A mechanical move: no behaviour change.
+
 ## 0.16.6
 
 A memory-footprint pass and small UI flow polish — no new features.
