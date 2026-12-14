@@ -22,6 +22,7 @@
 ### Internal
 
 - **`extension.js` is split into modules under `src/`.** The 9,400-line file is now a 140-line entry point plus 31 modules, one per concern (`tmux`, `agents`, `detection`, `sessions`, `launch`, `history`, `limits`, …); the view provider's 181 methods live in `src/view/`, grouped by feature and installed on the class prototype. A mechanical move: no behaviour change.
+- **CI and lint.** `npm run check` now runs ESLint (undefined names, unused requires) before the test suite, and a GitHub Actions workflow runs it on every push and pull request and builds the VSIX.
 
 ## 0.16.6
 

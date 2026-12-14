@@ -9,7 +9,10 @@ CLIs, and a short manual smoke test against a real tmux server.
 npm run check
 ```
 
-Runs `node --check` on `extension.js` and `media/main.js`, then `test/test.js`.
+Runs ESLint over `extension.js`, `src/`, `bin/`, `media/` and `test/` (a name used
+without being required, or required and never used, fails the run), then
+`test/test.js`. `npm ci` once beforehand installs ESLint. The same command runs
+in CI on every push and pull request (`.github/workflows/ci.yml`).
 The suite starts no tmux and touches no real agent: every `execFile`/`spawn`
 is intercepted (see the top of `test/test.js`), so it runs anywhere Node runs.
 Screen fixtures for state detection live in `test/screens/*.txt`; add one

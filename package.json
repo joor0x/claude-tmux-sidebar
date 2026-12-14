@@ -52,7 +52,8 @@
     "agentmux": "./bin/agentmux"
   },
   "scripts": {
-    "check": "node --check extension.js && node --check media/main.js && node test/test.js",
+    "lint": "eslint .",
+    "check": "npm run lint && node test/test.js",
     "test": "node test/test.js",
     "package": "npx @vscode/vsce package"
   },
@@ -551,7 +552,11 @@
         },
         "claudeTmux.crossWorkspace": {
           "type": "string",
-          "enum": ["off", "ask", "allow"],
+          "enum": [
+            "off",
+            "ask",
+            "allow"
+          ],
           "enumDescriptions": [
             "Agents can list other workspaces' agents but never read or message them.",
             "Each read or message to an agent in another workspace shows a confirmation with its full content; it can be allowed once or until the window reloads.",
@@ -805,5 +810,9 @@
         }
       }
     }
+  },
+  "devDependencies": {
+    "eslint": "^9.39.5",
+    "globals": "^17.15.0"
   }
 }

@@ -6,5 +6,7 @@
 PUBLISHING.md
 tasks/**
 test/**
+.github/**
+eslint.config.js
 **/*.map
 .DS_Store
