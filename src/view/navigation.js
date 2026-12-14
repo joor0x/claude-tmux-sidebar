@@ -5,6 +5,7 @@
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 
 const vscode = require('vscode');
+const { AGENT_PICK_ICONS } = require('../sessions');
 
 module.exports = {
   // ---- navigation -----------------------------------------------------------------
@@ -73,4 +74,35 @@ module.exports = {
     return present[index - 1];
   },
 
+  // Every agent you could go to, in one list: the running tabs of this
+  // workspace (numbered as the tabs and jumpAgent number them), a way to start
+  // another, and the agents in other workspaces. The keyboard answer to "which
+  // one was it?" once there are more tabs than fit a glance.
+  async pickAgent() {
+    const present = this.presentAgents();
+    const items = present.map((agent, i) => {
+      const state = this.agentState[agent];
+      const title = state.paneTitle ? ` — ${state.paneTitle}` : '';
+      return {
+        label: `${AGENT_PICK_ICONS[state.status] || AGENT_PICK_ICONS.idle} ${this.instanceLabel(agent)}${title}`,
+        description: [agent === this.activeAgent ? 'active' : '', state.status, state.lastTool, i < 9 ? `#${i + 1}` : '']
+          .filter(Boolean).join(' · '),
+        agent,
+      };
+    });
+    items.push({ label: '$(add) Start a new agent…', action: 'new', alwaysShow: true });
+    let others = [];
+    try { others = await this.listOtherAgents(); } catch { /* the local list is still worth showing */ }
+    items.push(...this.otherAgentItems(others));
+    const picked = await vscode.window.showQuickPick(items, {
+      placeHolder: present.length ? 'Go to agent…' : 'No agent is running in this workspace',
+      matchOnDescription: true,
+      matchOnDetail: true,
+    });
+    if (!picked) return null;
+    if (picked.action === 'new') { await this.promptNewInstance(); return null; }
+    if (picked.row) { await this.otherAgentActions(picked.row); return null; }
+    await this.focusAgentTab(picked.agent);
+    return picked.agent;
+  },
 };

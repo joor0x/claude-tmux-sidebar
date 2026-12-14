@@ -207,6 +207,12 @@
         "category": "AgentMux"
       },
       {
+        "command": "claudeTmux.pickAgent",
+        "title": "Go to agent…",
+        "category": "AgentMux",
+        "icon": "$(list-selection)"
+      },
+      {
         "command": "claudeTmux.send",
         "title": "Send text to an agent…",
         "category": "AgentMux"
@@ -343,6 +349,9 @@
           "when": "false"
         },
         {
+          "command": "claudeTmux.pickAgent"
+        },
+        {
           "command": "claudeTmux.newInstance"
         },
         {
@@ -373,6 +382,103 @@
         "command": "claudeTmux.gotoAttention",
         "key": "ctrl+shift+alt+a",
         "mac": "cmd+shift+alt+a"
+      },
+      {
+        "command": "claudeTmux.pickAgent",
+        "key": "ctrl+shift+alt+g",
+        "mac": "cmd+shift+alt+g"
+      },
+      {
+        "command": "claudeTmux.nextAgent",
+        "key": "ctrl+shift+alt+j",
+        "mac": "cmd+shift+alt+j"
+      },
+      {
+        "command": "claudeTmux.prevAgent",
+        "key": "ctrl+shift+alt+k",
+        "mac": "cmd+shift+alt+k"
+      },
+      {
+        "command": "claudeTmux.lastAgent",
+        "key": "ctrl+shift+alt+l",
+        "mac": "cmd+shift+alt+l"
+      },
+      {
+        "command": "claudeTmux.newInstance",
+        "key": "ctrl+shift+alt+n",
+        "mac": "cmd+shift+alt+n"
+      },
+      {
+        "command": "claudeTmux.jumpAgent",
+        "key": "ctrl+shift+alt+1",
+        "mac": "cmd+shift+alt+1",
+        "args": {
+          "index": 1
+        }
+      },
+      {
+        "command": "claudeTmux.jumpAgent",
+        "key": "ctrl+shift+alt+2",
+        "mac": "cmd+shift+alt+2",
+        "args": {
+          "index": 2
+        }
+      },
+      {
+        "command": "claudeTmux.jumpAgent",
+        "key": "ctrl+shift+alt+3",
+        "mac": "cmd+shift+alt+3",
+        "args": {
+          "index": 3
+        }
+      },
+      {
+        "command": "claudeTmux.jumpAgent",
+        "key": "ctrl+shift+alt+4",
+        "mac": "cmd+shift+alt+4",
+        "args": {
+          "index": 4
+        }
+      },
+      {
+        "command": "claudeTmux.jumpAgent",
+        "key": "ctrl+shift+alt+5",
+        "mac": "cmd+shift+alt+5",
+        "args": {
+          "index": 5
+        }
+      },
+      {
+        "command": "claudeTmux.jumpAgent",
+        "key": "ctrl+shift+alt+6",
+        "mac": "cmd+shift+alt+6",
+        "args": {
+          "index": 6
+        }
+      },
+      {
+        "command": "claudeTmux.jumpAgent",
+        "key": "ctrl+shift+alt+7",
+        "mac": "cmd+shift+alt+7",
+        "args": {
+          "index": 7
+        }
+      },
+      {
+        "command": "claudeTmux.jumpAgent",
+        "key": "ctrl+shift+alt+8",
+        "mac": "cmd+shift+alt+8",
+        "args": {
+          "index": 8
+        }
+      },
+      {
+        "command": "claudeTmux.jumpAgent",
+        "key": "ctrl+shift+alt+9",
+        "mac": "cmd+shift+alt+9",
+        "args": {
+          "index": 9
+        }
       }
     ],
     "configuration": {

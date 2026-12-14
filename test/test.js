@@ -2301,6 +2301,54 @@ async function run() {
     nav.activeAgent = 'claude';
     assert.notStrictEqual(await nav.gotoLastAgent(), 'opencode', 'a stopped agent is never a toggle target');
 
+    // The picker lists the running tabs in jump order, then "new", then the
+    // agents of other workspaces — and only a local pick changes the tab.
+    nav.agentState.opencode.present = true;
+    at('codex', 'needs-input', 10);
+    nav.activeAgent = 'claude';
+    const foreign = { session: 'tmux_claude_other', path: '/work/other', project: 'other', agentType: 'claude', label: '', status: 'working', lastTool: 'Bash', title: 'fixing CI' };
+    nav.listOtherAgents = async () => [foreign];
+    let foreignPicked = null;
+    nav.otherAgentActions = async (row) => { foreignPicked = row; };
+    quickPickAnswer = undefined; quickPickItems = null;
+    assert.strictEqual(await nav.pickAgent(), null, 'cancelling the picker goes nowhere');
+    assert.strictEqual(nav.activeAgent, 'claude');
+    assert.deepStrictEqual(quickPickItems.filter((item) => item.agent).map((item) => item.agent), nav.presentAgents());
+    const codexItem = quickPickItems.find((item) => item.agent === 'codex');
+    assert.ok(/needs-input/.test(codexItem.description) && /#2/.test(codexItem.description),
+      'a row carries the status and the number jumpAgent uses');
+    assert.ok(/active/.test(quickPickItems.find((item) => item.agent === 'claude').description));
+    assert.ok(quickPickItems.some((item) => item.action === 'new'), 'starting another agent is one of the choices');
+    assert.ok(quickPickItems.some((item) => item.row === foreign), 'agents in other workspaces are listed too');
+    quickPickAnswer = codexItem;
+    assert.strictEqual(await nav.pickAgent(), 'codex');
+    assert.strictEqual(nav.activeAgent, 'codex');
+    quickPickAnswer = quickPickItems.find((item) => item.row === foreign);
+    assert.strictEqual(await nav.pickAgent(), null);
+    assert.strictEqual(foreignPicked, foreign, 'a foreign agent gets the mirror/open choice, not a tab switch');
+    assert.strictEqual(nav.activeAgent, 'codex');
+    quickPickAnswer = undefined;
+
+    // Default keys: every binding names a declared command, no chord is bound
+    // twice, and the mirror lets the whole Ctrl/Cmd+Shift+Alt family through.
+    const navPkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    const declared = new Set(navPkg.contributes.commands.map((c) => c.command));
+    const bindings = navPkg.contributes.keybindings;
+    for (const b of bindings) {
+      assert.ok(declared.has(b.command) || b.command === 'claudeTmux.view.focus', `${b.command} is not a declared command`);
+      assert.strictEqual(b.mac, b.key.replace(/^ctrl\+/, 'cmd+'), `${b.key}: the mac chord mirrors the default one`);
+    }
+    assert.strictEqual(new Set(bindings.map((b) => b.key)).size, bindings.length, 'no chord is bound twice');
+    const keyOf = (command, index) => bindings.find((b) => b.command === command && (index === undefined || b.args?.index === index))?.key;
+    assert.strictEqual(keyOf('claudeTmux.pickAgent'), 'ctrl+shift+alt+g');
+    assert.strictEqual(keyOf('claudeTmux.nextAgent'), 'ctrl+shift+alt+j');
+    assert.strictEqual(keyOf('claudeTmux.prevAgent'), 'ctrl+shift+alt+k');
+    assert.strictEqual(keyOf('claudeTmux.lastAgent'), 'ctrl+shift+alt+l');
+    assert.strictEqual(keyOf('claudeTmux.newInstance'), 'ctrl+shift+alt+n');
+    for (let i = 1; i <= 9; i++) assert.strictEqual(keyOf('claudeTmux.jumpAgent', i), `ctrl+shift+alt+${i}`);
+    assert.ok(/\(e\.ctrlKey \|\| e\.metaKey\) && e\.shiftKey && e\.altKey\) return;/
+      .test(fs.readFileSync(path.join(root, 'media/main.js'), 'utf8')),
+      'the mirror must not swallow the AgentMux chord family');
   }
 
   // ---- scriptable surface ----------------------------------------------------------------

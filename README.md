@@ -364,10 +364,17 @@ Add first-class agent definitions for **Aider**, **Goose**, **Cursor CLI**, and 
 
 | Command | Default key | What it does |
 |---|---|---|
+| `claudeTmux.view.focus` | `Ctrl/Cmd+Shift+A` | Focus the AgentMux view. |
 | `claudeTmux.gotoAttention` | `Ctrl/Cmd+Shift+Alt+A` | Jump to the agent blocked on you, else the most recent completion. |
-| `claudeTmux.lastAgent` | — | Toggle back to the agent you were on before. |
-| `claudeTmux.nextAgent` / `prevAgent` | — | Walk the running agents. |
-| `claudeTmux.jumpAgent` | — | `{ "index": 2 }` — the Nth running agent. |
+| `claudeTmux.pickAgent` | `Ctrl/Cmd+Shift+Alt+G` | **Go to agent…** — a picker with every running agent and its status, *Start a new agent…*, and the agents in other workspaces. |
+| `claudeTmux.nextAgent` / `prevAgent` | `Ctrl/Cmd+Shift+Alt+J` / `K` | Walk the running agents. |
+| `claudeTmux.lastAgent` | `Ctrl/Cmd+Shift+Alt+L` | Toggle back to the agent you were on before. |
+| `claudeTmux.jumpAgent` | `Ctrl/Cmd+Shift+Alt+1…9` | The Nth running agent (`{ "index": 2 }` in your own keybinding). |
+| `claudeTmux.newInstance` | `Ctrl/Cmd+Shift+Alt+N` | Start a new agent instance (asks which type). |
+
+These work from anywhere in the window, the mirror included. With the AgentMux
+view focused, `Alt+1…9` also switches tabs and `F6` moves focus from the mirror
+to the tab strip (`←`/`→` there). Rebind any of them in *Keyboard Shortcuts*.
 
 Clicking the status bar item goes to the agent that wants you when there is one,
 and only falls back to cycling.

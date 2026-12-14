@@ -890,6 +890,9 @@
     // Ctrl+C and paste with Ctrl+V; otherwise Ctrl combinations reach tmux.
     const key = e.key.toLowerCase();
     if (isAltDigit(e)) return; // tab chord: handled at the document level, never typed
+    // Ctrl/Cmd+Shift+Alt is AgentMux's own chord family (go to agent, next,
+    // previous, new, 1..9): it belongs to the workbench, never to the agent.
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.altKey) return;
     // F6 is the standard workbench "focus next part" and the documented way out
     // of the mirror: without it, Tab — which the agent needs — was a keyboard
     // trap for anyone without a pointer.

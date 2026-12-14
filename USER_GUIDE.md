@@ -376,8 +376,13 @@ regions, priorities and guards.
 With several tabs, "next agent" is rarely what you want. Press
 `Ctrl/Cmd+Shift+Alt+A` (**AgentMux: Go to the agent that needs you**) to jump to
 whichever agent is blocked on you, or failing that the most recent completion.
-**Go back to the previous agent** toggles between the last two you used, and
-`nextAgent` / `prevAgent` / `jumpAgent` walk the running ones. Clicking the
+**Go to agent…** (`Ctrl/Cmd+Shift+Alt+G`) opens a picker with every running
+agent and its status, an entry to start a new one, and the agents in other
+workspaces. `Ctrl/Cmd+Shift+Alt+J` / `K` walk the running agents,
+`Ctrl/Cmd+Shift+Alt+1…9` jump to the Nth one, `Ctrl/Cmd+Shift+Alt+L` (**Go back
+to the previous agent**) toggles between the last two you used, and
+`Ctrl/Cmd+Shift+Alt+N` starts a new instance. All of them work from anywhere in
+the window and can be rebound in *Keyboard Shortcuts*. Clicking the
 status bar item does the same thing as the first command when something wants
 you, and cycles otherwise.
 
