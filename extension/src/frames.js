@@ -10,11 +10,12 @@ const META_SENTINEL = '\x1f';
 // instead of the raw byte. Both forms must parse, or the cursor/size meta is
 // never seen and the meta line leaks into the rendered frame as pane text.
 const META_SENTINEL_ESCAPED = '\\037';
-const META_FORMAT = '#{cursor_x},#{cursor_y},#{pane_width},#{pane_height},#{session_created},#{history_size},#{session_attached}';
+const META_FORMAT = '#{cursor_x},#{cursor_y},#{pane_width},#{pane_height},#{session_created},#{history_size},#{session_attached},#{alternate_on},#{mouse_any_flag},#{mouse_sgr_flag}';
 
-// A leaked meta line is the sentinel followed by exactly the 7-number CSV at
-// end of line; arbitrary pane bytes that merely contain \x1f must survive.
-const META_LEAK_RE = /^.*(?:\x1f|\\037)\d+,\d+,\d+,\d+,\d+,\d+,\d+\s*$/;
+// A leaked meta line is the sentinel followed by the numeric CSV (7 legacy
+// fields or 10 with alternate/mouse flags) at end of line; arbitrary pane
+// bytes that merely contain \x1f must survive.
+const META_LEAK_RE = /^.*(?:\x1f|\\037)\d+(?:,\d+){6,9}\s*$/;
 
 function splitFusedCapture(out) {
   const text = String(out || '');
@@ -22,7 +23,7 @@ function splitFusedCapture(out) {
     const idx = text.lastIndexOf(sentinel);
     if (idx < 0) continue;
     const metaText = text.slice(idx + sentinel.length).trim();
-    if (/^\d+,\d+,\d+,\d+,\d+,\d+,\d+$/.test(metaText)) {
+    if (/^\d+(?:,\d+){6,9}$/.test(metaText)) {
       // Defense in depth: if reply framing ever drifts again, never let a
       // sentinel/meta line reach the renderer as pane text.
       return { frame: stripMetaLines(text.slice(0, idx)), meta: metaText };

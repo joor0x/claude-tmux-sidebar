@@ -98,7 +98,7 @@ module.exports = {
     const state = this.agentState[agent];
     if (state.historyMode === !!enabled) return;
     const limit = Math.max(0, Math.min(5000, cfg().get('scrollbackLines') ?? 1000));
-    if (enabled && limit === 0) return;
+    if (enabled && (limit === 0 || state.alternateOn)) return;
     state.historyMode = !!enabled;
     state.historyPending = !!enabled;
     if (!enabled) this.resetLiveFrame(agent);
@@ -239,6 +239,9 @@ module.exports = {
     if (agent !== this.activeAgent) return;
     const metaParts = metaText.split(',');
     state.historySize = parseInt(metaParts[5], 10) || 0;
+    state.alternateOn = metaParts[7] === '1';
+    state.mouseAny = metaParts[8] === '1';
+    state.mouseSgr = metaParts[9] === '1';
     state.lastName = s;
     // Our own control client rides on the active session; don't count it in
     // the footer's "clients" number.
@@ -268,7 +271,10 @@ module.exports = {
       meta: metaText,
       name: s,
       historyMode,
-      historyAvailable: Math.min(state.historySize, scrollback),
+      historyAvailable: state.alternateOn ? 0 : Math.min(state.historySize, scrollback),
+      alternateOn: state.alternateOn,
+      mouseAny: state.mouseAny,
+      mouseSgr: state.mouseSgr,
       latencyMs,
       paneMode: state.paneMode,
     });

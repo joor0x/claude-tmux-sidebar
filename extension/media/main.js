@@ -1,6 +1,7 @@
 (function () {
   const vscode = acquireVsCodeApi();
   const wrap = document.getElementById('screen-wrap');
+  const historySpacer = document.getElementById('history-spacer');
   const screen = document.getElementById('screen');
   const cursorEl = document.getElementById('cursor');
   const overlay = document.getElementById('overlay');
@@ -78,7 +79,10 @@
   let arbiterPhase = null;
   let arbiterState = null; // { id, phase }
   const agentPresence = byAgent(() => ({ present: false, status: 'idle' }));
-  const scrollState = byAgent(() => ({ top: 0, follow: true, historyMode: false, historyAvailable: 0, pendingHistory: false }));
+  const scrollState = byAgent(() => ({
+    top: 0, follow: true, historyMode: false, historyAvailable: 0, pendingHistory: false,
+    alternateOn: false, mouseAny: false, mouseSgr: false,
+  }));
   const frameCache = byAgent(() => ({ frame: null, meta: '', name: '', latencyMs: 0 }));
 
   function inferBaseType(id, explicitType) {
@@ -97,7 +101,12 @@
     AGENT_LABELS[id] = label;
     AGENT_META[id] = { ...baseMeta, ...(AGENT_META[id] || {}), id, agentType: baseType, label };
     if (!agentPresence[id]) agentPresence[id] = { present: false, status: 'idle', agentType: baseType };
-    if (!scrollState[id]) scrollState[id] = { top: 0, follow: true, historyMode: false, historyAvailable: 0, pendingHistory: false };
+    if (!scrollState[id]) {
+      scrollState[id] = {
+        top: 0, follow: true, historyMode: false, historyAvailable: 0, pendingHistory: false,
+        alternateOn: false, mouseAny: false, mouseSgr: false,
+      };
+    }
     if (!frameCache[id]) frameCache[id] = { frame: null, meta: '', name: '', latencyMs: 0 };
     if (!TAB_EL[id] && tabList) {
       const btn = document.createElement('button');
@@ -167,6 +176,7 @@
   }
 
   let lastCols = 0, lastRows = 0;
+  let paneCols = 80, paneRows = 24;
   function reportSize() {
     const w = wrap.clientWidth - PAD_X * 2;
     const h = wrap.clientHeight - PAD_Y * 2;
@@ -381,6 +391,29 @@
   const VIRT_OVERSCAN = 30;
   let virt = null; // { lines, start, end, spacerTop, spacerBottom }
   let virtScrollFrame = null;
+  let liveSpacerRows = 0;
+
+  function resetHistorySpacer() {
+    liveSpacerRows = 0;
+    if (historySpacer) historySpacer.style.height = '0px';
+  }
+
+  // Reserve the tmux scrollback height above the live pane so the browser
+  // shows a real, draggable vertical scrollbar even before history is loaded.
+  function syncHistorySpacer(rows) {
+    const next = Math.max(0, rows | 0);
+    if (next === liveSpacerRows) return;
+    const prevPx = liveSpacerRows * charH;
+    const nextPx = next * charH;
+    liveSpacerRows = next;
+    if (historySpacer) historySpacer.style.height = nextPx ? `${nextPx}px` : '0px';
+    const state = scrollState[activeAgent];
+    if (state && state.follow) {
+      setScrollTop(wrap.scrollHeight);
+    } else if (prevPx !== nextPx) {
+      setScrollTop(wrap.scrollTop + (nextPx - prevPx));
+    }
+  }
 
   function exitVirtual() {
     if (!virt) return;
@@ -394,6 +427,7 @@
   // dead session's output.
   function clearScreen() {
     exitVirtual();
+    resetHistorySpacer();
     screen.replaceChildren();
     pendingFrame = null;
     liveLines = null;
@@ -438,6 +472,13 @@
     if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
     const st = scrollState[activeAgent];
     const seam = st.pendingHistory && st.historyMode;
+    const prevSpacerPx = liveSpacerRows * charH;
+    const prevFromBottom = Math.max(0, wrap.scrollHeight - wrap.clientHeight - wrap.scrollTop);
+    if (st.historyMode) {
+      resetHistorySpacer();
+    } else {
+      syncHistorySpacer(st.alternateOn ? 0 : st.historyAvailable);
+    }
     if (lines.length > VIRT_MIN && st.historyMode) {
       screen.replaceChildren();
       virt = {
@@ -476,7 +517,10 @@
     if (seam && wrap.scrollHeight > wrap.clientHeight + charH) {
       st.pendingHistory = false;
       st.follow = false;
-      setScrollTop(wrap.scrollHeight - wrap.clientHeight * 1.8);
+      const targetTop = (prevSpacerPx > 0 && prevFromBottom > charH * 2)
+        ? (wrap.scrollHeight - wrap.clientHeight - prevFromBottom)
+        : (wrap.scrollHeight - wrap.clientHeight * 1.8);
+      setScrollTop(targetTop);
       if (virt) updateVirtualWindow(true); // paint the window the seam selected
       st.top = wrap.scrollTop;
     }
@@ -514,7 +558,8 @@
 
   function placeCursor(cx, cy, paneHeight) {
     const historyRows = Math.max(0, renderedLineCount - paneHeight);
-    const left = PAD_X + cx * charW, top = PAD_Y + (historyRows + cy) * charH;
+    const spacerPx = liveSpacerRows * charH;
+    const left = PAD_X + cx * charW, top = spacerPx + PAD_Y + (historyRows + cy) * charH;
     let w = charW, h = charH, t = top;
     if (cursorStyle === 'bar') { w = Math.max(1, Math.round(charW * 0.15)); }
     else if (cursorStyle === 'underline') { h = Math.max(1, Math.round(charH * 0.14)); t = top + charH - h; }
@@ -567,10 +612,14 @@
     }
     saveScroll();
     updateCursorVisibility();
+    const st = scrollState[activeAgent];
+    if (st && !st.historyMode && !st.pendingHistory && liveSpacerRows > 0 && !nearBottom()) {
+      requestHistory();
+    }
   });
   function requestHistory() {
     const state = scrollState[activeAgent];
-    if (state.historyMode || state.historyAvailable <= 0) return false;
+    if (state.historyMode || state.alternateOn || state.historyAvailable <= 0) return false;
     state.historyMode = true;
     state.pendingHistory = true;
     state.follow = false;
@@ -578,10 +627,61 @@
     applyPairLock(); // the hint line advertises scrollback mode
     return true;
   }
+  function mouseWheelBytes(e, deltaY, state) {
+    const up = deltaY < 0;
+    if (!state || !state.mouseAny) return up ? '\x1b[5~' : '\x1b[6~';
+    const maxCols = Math.max(1, paneCols || lastCols || 80);
+    const maxRows = Math.max(1, paneRows || lastRows || 24);
+    let col = Math.max(1, Math.floor(maxCols / 2));
+    let row = Math.max(1, Math.floor(maxRows / 2));
+    if (e && typeof e.clientX === 'number' && typeof e.clientY === 'number') {
+      const rect = screen.getBoundingClientRect();
+      col = Math.max(1, Math.min(maxCols, Math.floor((e.clientX - rect.left - PAD_X) / charW) + 1));
+      row = Math.max(1, Math.min(maxRows, Math.floor((e.clientY - rect.top - PAD_Y) / charH) + 1));
+    }
+    const btn = up ? 64 : 65;
+    if (state.mouseSgr) return `\x1b[<${btn};${col};${row}M`;
+    return `\x1b[M${String.fromCharCode(32 + btn, 32 + Math.min(223, col), 32 + Math.min(223, row))}`;
+  }
   let lastForwardedWheel = 0;
+  let wheelDeltaAccum = 0;
+  let wheelLastAt = 0;
+  function normalizeWheelDelta(e) {
+    if (!e || typeof e.deltaY !== 'number') return 0;
+    if (e.deltaMode === 1) return e.deltaY * charH;
+    if (e.deltaMode === 2) return e.deltaY * wrap.clientHeight;
+    return e.deltaY;
+  }
+  function forwardWheelToPane(e, state) {
+    const dy = normalizeWheelDelta(e);
+    if (!dy) return;
+    const now = Date.now();
+    if (now - wheelLastAt > 250 || (wheelDeltaAccum && Math.sign(wheelDeltaAccum) !== Math.sign(dy))) {
+      wheelDeltaAccum = 0;
+    }
+    wheelLastAt = now;
+    wheelDeltaAccum += dy;
+    const stepPx = state.mouseAny ? 18 : 24;
+    const minInterval = state.mouseAny ? 35 : 80;
+    if (Math.abs(wheelDeltaAccum) < stepPx || now - lastForwardedWheel < minInterval) return;
+    const ticks = state.mouseAny ? Math.max(1, Math.min(3, Math.floor(Math.abs(wheelDeltaAccum) / stepPx))) : 1;
+    const dir = wheelDeltaAccum < 0 ? -1 : 1;
+    wheelDeltaAccum = state.mouseAny ? (wheelDeltaAccum - dir * ticks * stepPx) : 0;
+    lastForwardedWheel = now;
+    const seq = mouseWheelBytes(e, dir, state);
+    vscode.postMessage({ type: 'input', agent: activeAgent, data: seq.repeat(ticks), immediate: true });
+  }
   wrap.addEventListener('wheel', (e) => {
     if (!overlay.classList.contains('hidden')) return;
     const state = scrollState[activeAgent];
+    // Fullscreen TUIs (Claude Code 2.x, OpenCode, etc.) manage their own
+    // scrollback inside the alternate screen and expect SGR/X10 mouse wheel
+    // events directly instead of tmux history capture or bare PageUp/PageDown.
+    if (state.mouseAny && (state.alternateOn || wrap.scrollHeight <= wrap.clientHeight + charH)) {
+      e.preventDefault();
+      forwardWheelToPane(e, state);
+      return;
+    }
     if (wrap.scrollHeight > wrap.clientHeight + charH) {
       // Scrollable: the browser scrolls natively, but the intent must be
       // recorded NOW — the scroll event lands a task later, and a frame
@@ -591,6 +691,7 @@
         state.follow = false;
         // At the top edge, wheeling further up asks for scrollback history.
         if (wrap.scrollTop <= 1) requestHistory();
+        else if (!state.historyMode && liveSpacerRows > 0) requestHistory();
       } else if (state.historyMode && nearBottom()) {
         // Wheeling down PAST the end of the scrollback is a deliberate "back
         // to live". Merely arriving at the bottom (e.g. momentum overshoot)
@@ -602,12 +703,10 @@
       }
       return;
     }
-    const now = Date.now();
-    if (Math.abs(e.deltaY) < 4 || now - lastForwardedWheel < 80) return;
     e.preventDefault();
-    lastForwardedWheel = now;
+    if (state.pendingHistory) return;
     if (e.deltaY < 0 && requestHistory()) return;
-    vscode.postMessage({ type: 'input', agent: activeAgent, data: e.deltaY < 0 ? '\x1b[5~' : '\x1b[6~' });
+    forwardWheelToPane(e, state);
   }, { passive: false });
 
   // ---- selection-aware refresh (so you can copy text from the mirror) -------
@@ -711,6 +810,10 @@
     if (cursorMetaValid) placeCursor(parseInt(p[0], 10) || 0, parseInt(p[1], 10) || 0, parseInt(p[3], 10) || lastRows || 24);
     updateCursorVisibility();
     const pw = p[2], ph = p[3], created = parseInt(p[4], 10) || 0;
+    const parsedCols = parseInt(pw, 10) || 0;
+    const parsedRows = parseInt(ph, 10) || 0;
+    if (parsedCols > 0) paneCols = parsedCols;
+    if (parsedRows > 0) paneRows = parsedRows;
     const history = parseInt(p[5], 10) || 0;
     const clients = parseInt(p[6], 10) || 0;
     const up = created ? fmtUptime(Date.now() / 1000 - created) : '';
@@ -918,10 +1021,22 @@
     if (e.shiftKey && (e.key === 'PageUp' || e.key === 'PageDown')) {
       e.preventDefault();
       const state = scrollState[activeAgent];
+      if (state.mouseAny && (state.alternateOn || wrap.scrollHeight <= wrap.clientHeight + charH)) {
+        const seq = mouseWheelBytes(null, e.key === 'PageUp' ? -1 : 1, state);
+        vscode.postMessage({ type: 'input', agent: activeAgent, data: seq.repeat(5), immediate: true });
+        return;
+      }
+      if (state.alternateOn && wrap.scrollHeight <= wrap.clientHeight + charH) {
+        vscode.postMessage({ type: 'input', agent: activeAgent, data: e.key === 'PageUp' ? '\x1b[5~' : '\x1b[6~', immediate: true });
+        return;
+      }
       // PageUp against the top edge pages in scrollback history; PageDown
       // that lands on the bottom edge re-engages follow and leaves history.
       if (e.key === 'PageUp' && wrap.scrollTop <= 1 && requestHistory()) return;
-      if (e.key === 'PageUp') state.follow = false;
+      if (e.key === 'PageUp') {
+        state.follow = false;
+        if (!state.historyMode && liveSpacerRows > 0) requestHistory();
+      }
       wrap.scrollBy({ top: (e.key === 'PageUp' ? -1 : 1) * wrap.clientHeight * 0.85 });
       if (e.key === 'PageDown' && nearBottom()) {
         state.follow = true;
@@ -1046,7 +1161,7 @@
       for (const img of images.slice(0, 6)) sendImageBlob(img);
     }
   });
-  screen.addEventListener('mousedown', () => screen.focus());
+  screen.addEventListener('mousedown', () => screen.focus({ preventScroll: true }));
   wrap.addEventListener('mousedown', (e) => {
     if (!e.target.closest('button, input, textarea, select, a, .path-link')) {
       screen.focus({ preventScroll: true });
@@ -1079,6 +1194,8 @@
     const accent = TAB_EL[agent]?.style.getPropertyValue('--agent-accent');
     if (accent) app.style.setProperty('--agent-accent', accent);
     exitVirtual();
+    resetHistorySpacer();
+    wheelDeltaAccum = 0;
     liveLines = null;
     liveSeq = 0;
     closeRecall(false);
@@ -1088,6 +1205,14 @@
     clearMeta();
     const cached = frameCache[agent];
     if (cached.frame != null) {
+      // Seed pane flags from cached meta so the vertical scrollbar / mouse mode
+      // matches immediately on tab switch without waiting for the next tick.
+      const mp = (cached.meta || '').split(',');
+      const st = scrollState[agent];
+      st.alternateOn = mp[7] === '1';
+      st.mouseAny = mp[8] === '1';
+      st.mouseSgr = mp[9] === '1';
+      if (mp.length >= 6) st.historyAvailable = st.alternateOn ? 0 : (parseInt(mp[5], 10) || 0);
       // A click already painted this agent locally; when the host's echo
       // arrives for the same agent the row cache is still valid, so only rows
       // whose text really differs are touched (one full repaint per switch,
@@ -1099,7 +1224,8 @@
       clearScreen();
       setStatus('', 'idle', 'connecting…');
     }
-    setScrollTop(scrollState[agent].top);
+    if (scrollState[agent].follow) setScrollTop(wrap.scrollHeight);
+    else setScrollTop(scrollState[agent].top);
     applyPairLock();
   }
 
@@ -1944,9 +2070,28 @@
       if (m.agent !== activeAgent) return;
       overlay.classList.add('hidden');
       const state = scrollState[activeAgent];
+      state.alternateOn = !!m.alternateOn;
+      state.mouseAny = !!m.mouseAny;
+      state.mouseSgr = !!m.mouseSgr;
+      state.historyAvailable = state.alternateOn ? 0 : (parseInt(m.historyAvailable, 10) || 0);
       const histChanged = state.historyMode !== !!m.historyMode;
-      state.historyMode = !!m.historyMode;
-      state.historyAvailable = parseInt(m.historyAvailable, 10) || 0;
+      if (state.pendingHistory && !m.historyMode) {
+        // An in-flight live tick landed ahead of the history capture: keep
+        // waiting (and leave the spacer/viewport intact) unless the host
+        // reports no scrollback available.
+        if (state.historyAvailable <= 0) {
+          state.pendingHistory = false;
+          state.historyMode = false;
+        } else {
+          if (m.frame != null) frameCache[m.agent].frame = m.frame;
+          return;
+        }
+      } else {
+        state.historyMode = !!m.historyMode;
+      }
+      if (!state.historyMode) {
+        syncHistorySpacer(state.alternateOn ? 0 : state.historyAvailable);
+      }
       if (m.frame != null) {
         liveSeq = m.seq || 0;
         liveLines = m.historyMode ? null : m.frame.split('\n');
@@ -2051,7 +2196,10 @@
       if (m.agent !== activeAgent) return;
       frameCache[m.agent] = { frame: null, meta: '', name: '', latencyMs: 0 };
       clearScreen();
-      scrollState[activeAgent] = { top: 0, follow: true, historyMode: false, historyAvailable: 0, pendingHistory: false };
+      scrollState[activeAgent] = {
+        top: 0, follow: true, historyMode: false, historyAvailable: 0, pendingHistory: false,
+        alternateOn: false, mouseAny: false, mouseSgr: false,
+      };
       setScrollTop(0);
       overlay.classList.remove('hidden');
       overlayFolder.textContent = m.folder || '';
@@ -2104,5 +2252,5 @@
   if (window.ResizeObserver) new ResizeObserver(() => scheduleReportSize()).observe(wrap);
   window.addEventListener('resize', () => scheduleReportSize());
   vscode.postMessage({ type: 'ready' });
-  setTimeout(() => screen.focus(), 200);
+  setTimeout(() => screen.focus({ preventScroll: true }), 200);
 })();

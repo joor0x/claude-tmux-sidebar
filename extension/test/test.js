@@ -3601,6 +3601,53 @@ async function run() {
     }
   }
 
+  // ---- alt-screen SGR mouse wheel, live scrollbar spacer & overlay scroll ---
+  {
+    const extSplit = splitFusedCapture('row1\nrow2\n\x1f4,9,138,45,1700000000,0,0,1,1,1\n');
+    assert.strictEqual(extSplit.frame, 'row1\nrow2\n');
+    assert.strictEqual(extSplit.meta, '4,9,138,45,1700000000,0,0,1,1,1',
+      '10-field meta with alternate_on and mouse flags must parse cleanly');
+    const extEscaped = splitFusedCapture('row1\nstale\\0371,1,80,24,1700000000,0,0,1,1,1\nrow2\n\\0374,9,138,45,1700000000,0,0,1,1,1\n');
+    assert.strictEqual(extEscaped.frame, 'row1\nrow2\n', 'leaked 10-field escaped meta lines must be stripped');
+    assert.strictEqual(extEscaped.meta, '4,9,138,45,1700000000,0,0,1,1,1');
+
+    const altProvider = makeProvider();
+    altProvider.activeAgent = 'claude';
+    const prevResponder = captureResponder;
+    try {
+      captureResponder = (args) => 'claude fullscreen\n'
+        + (args.includes(';') ? '\x1f4,9,138,45,1700000000,120,0,1,1,1\n' : '');
+      messages.length = 0;
+      await altProvider.tickOnce(true);
+      const altFrame = messages.filter((m) => m.type === 'frame').at(-1);
+      assert.strictEqual(altFrame.alternateOn, true, 'frame must report alternate_on');
+      assert.strictEqual(altFrame.mouseAny, true, 'frame must report mouse_any_flag');
+      assert.strictEqual(altFrame.mouseSgr, true, 'frame must report mouse_sgr_flag');
+      assert.strictEqual(altFrame.historyAvailable, 0,
+        'alternate-screen panes must not advertise normal-screen shell history as TUI scrollback');
+      altProvider.setHistoryMode('claude', true);
+      assert.strictEqual(altProvider.agentState.claude.historyMode, false,
+        'setHistoryMode must refuse entering tmux scrollback while alternate_on is active');
+    } finally {
+      captureResponder = prevResponder;
+      altProvider.closeIpcServer();
+    }
+
+    const markup = provider.html({ asWebviewUri: (u) => u, cspSource: 'x:' });
+    const css = fs.readFileSync(path.join(root, 'media/main.css'), 'utf8');
+    assert.match(markup, /id="history-spacer"/, 'live mirror markup includes the scrollback spacer');
+    assert.match(webviewSource, /function syncHistorySpacer\(/, 'live mode reserves scrollbar height for tmux history');
+    assert.match(webviewSource, /function mouseWheelBytes\(/, 'wheel events encode SGR/X10 mouse wheel sequences');
+    assert.match(webviewSource, /\\x1b\[<\$\{btn\};\$\{col\};\$\{row\}M/, 'SGR mouse wheel escape sequence is emitted');
+    assert.match(webviewSource, /if \(state\.pendingHistory && !m\.historyMode\)/,
+      'in-flight live frames must not clobber a pending history capture');
+    assert.doesNotMatch(css, /#screen-wrap:not\(:hover\):not\(\.scrolling\)\s*\{\s*scrollbar-color:\s*transparent/,
+      'mirror scrollbar must remain visible at rest whenever scrollback exists');
+    assert.match(css, /\.launch-menu\s*\{[^}]*overflow-y:\s*auto/, 'launch menu scrolls in short bottom panels');
+    assert.match(css, /\.card\s*\{[^}]*overflow-y:\s*auto/, 'overlay card scrolls in short bottom panels');
+    assert.match(css, /#overlay\s*\{[^}]*overflow-y:\s*auto/, 'overlay container scrolls in short bottom panels');
+  }
+
   console.log('All extension tests passed.');
 }
 

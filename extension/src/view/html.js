@@ -105,6 +105,7 @@ module.exports = {
     </div>
     <div id="screen-wrap">
       <div id="terminal">
+        <div id="history-spacer" aria-hidden="true"></div>
         <div id="screen" tabindex="0" role="tabpanel" aria-label="Tmux terminal mirror" title="F6 moves focus out of the mirror"></div>
         <div id="cursor"></div>
       </div>
