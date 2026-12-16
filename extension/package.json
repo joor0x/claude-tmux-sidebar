@@ -175,6 +175,12 @@
         "icon": "$(book)"
       },
       {
+        "command": "claudeTmux.initProject",
+        "title": "Initialize project (AGENTS.md / CLAUDE.md)…",
+        "category": "AgentMux",
+        "icon": "$(rocket)"
+      },
+      {
         "command": "claudeTmux.manageIntegrations",
         "title": "Agent integrations: show, install or remove…",
         "category": "AgentMux",
@@ -344,6 +350,9 @@
         },
         {
           "command": "claudeTmux.manageIntegrations"
+        },
+        {
+          "command": "claudeTmux.initProject"
         },
         {
           "command": "claudeTmux.gotoAttention"
@@ -543,6 +552,11 @@
           "type": "boolean",
           "default": true,
           "description": "Pass Codex's native lifecycle hooks (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Stop) at launch, so Codex reports working / needs input / done as ground truth instead of leaving them to screen heuristics. The hooks are passed per launch with -c and never written into your config.toml. Codex asks once to trust the hook commands (\"N hooks need review\" — press t); until you do, they stay inactive and the notify program still reports done. Requires claudeTmux.stateHooks. Needs Codex 0.147 or newer."
+        },
+        "claudeTmux.suggestProjectInit": {
+          "type": "boolean",
+          "default": true,
+          "description": "Suggest \"AgentMux: Initialize project\" once per workspace, the first time an agent is started in a project whose AGENTS.md / CLAUDE.md has no AgentMux section. Nothing is written until you accept. The command itself is always available."
         },
         "claudeTmux.codexReadClaudeRules": {
           "type": "boolean",

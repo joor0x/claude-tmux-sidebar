@@ -77,6 +77,7 @@ function activate(context) {
     vscode.commands.registerCommand('claudeTmux.removeIntegrations', () => provider.removeIntegrations()),
     vscode.commands.registerCommand('claudeTmux.manageIntegrations', () => provider.manageIntegrations()),
     vscode.commands.registerCommand('claudeTmux.installSkill', () => provider.installSkill()),
+    vscode.commands.registerCommand('claudeTmux.initProject', () => provider.initProject()),
     vscode.commands.registerCommand('claudeTmux.addTmuxSession', () => provider.addTmuxSession()),
     vscode.commands.registerCommand('claudeTmux.showOtherAgents', () => provider.showOtherAgents()),
     vscode.commands.registerCommand('claudeTmux.removeCustomAgent', () => provider.removeCustomAgent()),

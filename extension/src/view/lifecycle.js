@@ -45,6 +45,8 @@ module.exports = {
       return this.activateSession(agent);
     }
     if (type === 'codex') await this.warnCodexRuleConflict();
+    // Not awaited: the question must not hold up the launch.
+    this.offerProjectInit().catch(() => {});
     const args = launchArgs(agent, this.instanceCwd(agent));
     const command = `${spec.command}${args ? ' ' + args : ''}`;
     const s = await this.sessionNameForInstance(agent);

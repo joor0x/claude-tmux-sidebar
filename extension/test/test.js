@@ -21,6 +21,8 @@ let hermesSessionsTable = null;
 let devinSessionsJson = null;
 let agyConversationsTable = null;
 let warningAnswer;
+let infoAnswer;
+const infoCalls = [];
 let quickPickAnswer;
 let quickPickItems = null;
 let sessionListOutput = null;
@@ -250,7 +252,7 @@ const vscode = {
   },
   window: {
     showWarningMessage: async (...a) => { warningCalls.push(a); return warningAnswer; },
-    showInformationMessage: async () => undefined,
+    showInformationMessage: async (...a) => { infoCalls.push(a); return typeof infoAnswer === 'function' ? infoAnswer(...a) : infoAnswer; },
     showErrorMessage: async () => undefined,
     showInputBox: async () => inputBoxAnswer,
     showQuickPick: async (items) => { quickPickItems = await items; return quickPickAnswer; },
@@ -3820,6 +3822,109 @@ async function run() {
     assert.ok(pkg.contributes.menus['explorer/context'].some((m) => m.command === 'claudeTmux.newInstanceInFolder'),
       'folders in the Explorer offer it');
     assert.ok(source.includes("registerCommand('claudeTmux.newInstanceInFolder'") || fs.readFileSync(path.join(root, 'extension.js'), 'utf8').includes("registerCommand('claudeTmux.newInstanceInFolder'"));
+  }
+
+  // ---- initialize project: AGENTS.md / CLAUDE.md --------------------------------
+  {
+    const { planProjectInit, applyProjectInit, projectInitialized, PROJECT_BLOCK } = internals;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-init-'));
+    const file = (name) => path.join(dir, name);
+    const read = (name) => fs.readFileSync(file(name), 'utf8');
+    // Joined: arrays from the extension's vm context are not deepStrictEqual to ours.
+    const actions = () => planProjectInit(dir).map((step) => step.action).join(',');
+    const savedFolders = vscode.workspace.workspaceFolders;
+    const initProvider = makeProvider();
+    try {
+      // An empty project: AGENTS.md holds the section, CLAUDE.md imports it.
+      assert.strictEqual(actions(), 'create,create');
+      assert.strictEqual(projectInitialized(dir), false);
+      applyProjectInit(planProjectInit(dir));
+      assert.ok(read('AGENTS.md').includes(PROJECT_BLOCK));
+      assert.strictEqual(read('CLAUDE.md'), '@AGENTS.md\n');
+      assert.strictEqual(projectInitialized(dir), true);
+      assert.strictEqual(actions(), 'unchanged,unchanged', 'running it again changes nothing');
+
+      // The user's own text survives; only what is between the markers is rewritten.
+      fs.writeFileSync(file('AGENTS.md'), `# Mine\n\nrule one\n\n${PROJECT_BLOCK.replace('Several coding agents', 'OLD TEXT')}\n\nrule two\n`);
+      assert.strictEqual(actions(), 'update,unchanged');
+      applyProjectInit(planProjectInit(dir));
+      assert.strictEqual(read('AGENTS.md'), `# Mine\n\nrule one\n\n${PROJECT_BLOCK}\n\nrule two\n`);
+
+      // Existing files without the section get it appended; a CLAUDE.md with
+      // its own content is not turned into an import.
+      fs.writeFileSync(file('AGENTS.md'), '# Mine\nrule one');
+      fs.writeFileSync(file('CLAUDE.md'), '# Claude rules\n');
+      assert.strictEqual(actions(), 'append,append');
+      applyProjectInit(planProjectInit(dir));
+      assert.strictEqual(read('AGENTS.md'), `# Mine\nrule one\n\n${PROJECT_BLOCK}\n`);
+      assert.strictEqual(read('CLAUDE.md'), `# Claude rules\n\n${PROJECT_BLOCK}\n`);
+      assert.strictEqual(actions(), 'unchanged,unchanged');
+
+      // A CLAUDE.md that is a symlink to AGENTS.md is one file, written once.
+      fs.rmSync(file('CLAUDE.md'));
+      fs.writeFileSync(file('AGENTS.md'), '# Mine\n');
+      fs.symlinkSync('AGENTS.md', file('CLAUDE.md'));
+      assert.strictEqual(actions(), 'append,unchanged');
+
+      // Damaged markers are reported, never guessed at.
+      fs.rmSync(file('CLAUDE.md'));
+      fs.writeFileSync(file('AGENTS.md'), '# Mine\n<!-- agentmux:start -->\nhalf a block\n');
+      const damaged = planProjectInit(dir)[0];
+      assert.strictEqual(damaged.action, 'skip');
+      assert.strictEqual(damaged.text, undefined);
+
+      // The command: nothing is written until the preview is accepted.
+      fs.rmSync(file('AGENTS.md'));
+      vscode.workspace.workspaceFolders = [{ uri: { fsPath: dir } }];
+      infoCalls.length = 0;
+      infoAnswer = undefined;
+      assert.strictEqual(await initProvider.initProject(), false);
+      assert.ok(!fs.existsSync(file('AGENTS.md')) && !fs.existsSync(file('CLAUDE.md')), 'declining the preview writes nothing');
+      assert.ok(/create AGENTS\.md/.test(infoCalls[0][1].detail) && /create CLAUDE\.md/.test(infoCalls[0][1].detail), 'the preview names every file and what happens to it');
+      infoAnswer = (message) => (/^Initialize this project/.test(message) ? 'Initialize' : undefined);
+      assert.strictEqual(await initProvider.initProject(), true);
+      assert.ok(read('AGENTS.md').includes(PROJECT_BLOCK));
+      assert.strictEqual(read('CLAUDE.md'), '@AGENTS.md\n');
+
+      // The suggestion: once per workspace, never for an initialized project,
+      // and "Never ask" turns it off everywhere.
+      const offers = () => infoCalls.filter((call) => /not set up for AgentMux/.test(call[0])).length;
+      const key = 'claudeTmux.projectInitOffered';
+      infoCalls.length = 0;
+      state.delete(key);
+      await initProvider.offerProjectInit();
+      assert.strictEqual(offers(), 0, 'an initialized project is not asked');
+      fs.rmSync(file('AGENTS.md'));
+      fs.rmSync(file('CLAUDE.md'));
+      state.delete(key);
+      infoAnswer = undefined;
+      await initProvider.offerProjectInit();
+      await initProvider.offerProjectInit();
+      assert.strictEqual(offers(), 1, 'asked once; dismissing it is an answer');
+      assert.ok(!fs.existsSync(file('AGENTS.md')), 'the suggestion alone writes nothing');
+      state.delete(key);
+      infoAnswer = (message) => (/not set up/.test(message) ? 'Never ask' : undefined);
+      await initProvider.offerProjectInit();
+      assert.strictEqual(settings.get('suggestProjectInit'), false);
+      state.delete(key);
+      await initProvider.offerProjectInit();
+      assert.strictEqual(offers(), 2, 'and with the setting off it stays quiet');
+      settings.delete('suggestProjectInit');
+      state.delete(key);
+      infoAnswer = (message) => (/not set up/.test(message) ? 'Initialize…' : /^Initialize this project/.test(message) ? 'Initialize' : undefined);
+      await initProvider.offerProjectInit();
+      assert.ok(read('AGENTS.md').includes(PROJECT_BLOCK), 'accepting the suggestion runs the command');
+    } finally {
+      infoAnswer = undefined;
+      settings.delete('suggestProjectInit');
+      vscode.workspace.workspaceFolders = savedFolders;
+      fs.rmSync(dir, { recursive: true, force: true });
+      initProvider.closeIpcServer();
+    }
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    assert.ok(pkg.contributes.commands.some((c) => c.command === 'claudeTmux.initProject'));
+    assert.ok(fs.readFileSync(path.join(root, 'extension.js'), 'utf8').includes("registerCommand('claudeTmux.initProject'"));
+    assert.ok(source.includes('this.offerProjectInit()'), 'starting an agent is what triggers the suggestion');
   }
 
   console.log('All extension tests passed.');

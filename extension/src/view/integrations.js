@@ -13,6 +13,14 @@ const {
   piExtensionPath, ensurePiExtension, removePiExtension, stateHookPaths, ensureStateHookAssets,
 } = require('../integrations');
 const { AGENTS } = require('../agents');
+const path = require('path');
+const { workspaceFolder } = require('../config');
+const { planProjectInit, applyProjectInit, projectInitialized } = require('../project-init');
+
+const PROJECT_INIT_OFFERED = 'claudeTmux.projectInitOffered';
+const STEP_VERBS = {
+  create: 'create', append: 'add the AgentMux section to', update: 'refresh the AgentMux section in',
+};
 
 module.exports = {
   // ---- integrations ----------------------------------------------------------------
@@ -180,6 +188,71 @@ module.exports = {
     const message = `agentmux skill — ${lines.join(' · ')}`;
     if (installed === lines.length) vscode.window.showInformationMessage(`${message}. Sessions started from now on load it.`);
     else vscode.window.showWarningMessage(message);
+  },
+
+  // ---- initialize project -----------------------------------------------------
+  // Writes AGENTS.md / CLAUDE.md in the workspace root, after showing what will
+  // change. Safe to re-run: only the marked AgentMux section is rewritten.
+  async initProject() {
+    const root = workspaceFolder();
+    if (!root) {
+      vscode.window.showWarningMessage('Open a folder first: there is no project to initialize for AgentMux.');
+      return false;
+    }
+    const steps = planProjectInit(root);
+    const name = (step) => path.basename(step.file);
+    const skipped = steps.filter((step) => step.action === 'skip');
+    const changes = steps.filter((step) => step.text != null);
+    await this.context.workspaceState.update(PROJECT_INIT_OFFERED, true);
+    if (!changes.length) {
+      if (skipped.length) vscode.window.showWarningMessage(`AgentMux left ${skipped.map((step) => `${name(step)} alone: ${step.reason}`).join('; ')}.`);
+      else vscode.window.showInformationMessage('This project is already initialized for AgentMux: AGENTS.md and CLAUDE.md are up to date.');
+      return false;
+    }
+    const detail = [
+      ...changes.map((step) => `• ${STEP_VERBS[step.action]} ${name(step)}`),
+      ...skipped.map((step) => `• leave ${name(step)} alone: ${step.reason}`),
+      '',
+      `In ${root}. Text you wrote in these files is kept; only the section between the agentmux markers is AgentMux's.`,
+    ].join('\n');
+    const go = await vscode.window.showInformationMessage('Initialize this project for AgentMux?', { modal: true, detail }, 'Initialize');
+    if (go !== 'Initialize') return false;
+    const done = applyProjectInit(changes);
+    const failed = done.filter((step) => step.failed);
+    this.output().appendLine(`Initialize project (${root}):\n  ${done.map((step) => `${step.failed ? 'FAILED ' : ''}${step.action} ${step.file}`).join('\n  ')}\n`);
+    if (failed.length) {
+      vscode.window.showWarningMessage(`AgentMux could not write ${failed.map(name).join(' and ')} — is the folder writable?`);
+      return false;
+    }
+    // The section points agents at the skill, which is installed per user.
+    const skillMissing = Object.keys(SKILL_AGENTS).some((agent) => fs.existsSync(SKILL_AGENTS[agent].home()) && !fs.existsSync(skillPath(agent)));
+    const actions = ['Open AGENTS.md', ...(skillMissing ? ['Install the agentmux skill'] : [])];
+    vscode.window.showInformationMessage(
+      `Project initialized for AgentMux: ${done.map(name).join(' and ')} written. Agents started from now on read ${done.length > 1 ? 'them' : 'it'}.`,
+      ...actions
+    ).then(async (action) => {
+      if (action === 'Install the agentmux skill') return this.installSkill();
+      if (action !== 'Open AGENTS.md') return;
+      const doc = await vscode.workspace.openTextDocument(path.join(root, 'AGENTS.md'));
+      await vscode.window.showTextDocument(doc, { preview: true });
+    }, () => {});
+    return true;
+  },
+
+  // Asked once per workspace, when an agent is first started in it, and never
+  // for a project that already has the section. Dismissing it is an answer.
+  async offerProjectInit() {
+    const root = workspaceFolder();
+    if (!root || cfg().get('suggestProjectInit') === false) return;
+    if (this.context.workspaceState.get(PROJECT_INIT_OFFERED)) return;
+    await this.context.workspaceState.update(PROJECT_INIT_OFFERED, true);
+    if (projectInitialized(root)) return;
+    const answer = await vscode.window.showInformationMessage(
+      'This project is not set up for AgentMux. Add a short section to AGENTS.md / CLAUDE.md so its agents know they share the repository and how to reach each other?',
+      'Initialize…', 'Never ask'
+    );
+    if (answer === 'Initialize…') await this.initProject();
+    else if (answer === 'Never ask') await cfg().update('suggestProjectInit', false, vscode.ConfigurationTarget.Global);
   },
 
   async removeIntegrations() {
