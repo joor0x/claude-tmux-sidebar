@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Internal
+
+- **The extension now lives in `extension/`.** The repository root holds `extension/`, `worker/`, `skill/` and `scripts/`. CI and the release workflow run from `extension/`; packaging passes `--baseContentUrl`/`--baseImagesUrl` so README links still resolve.
+
 ## 0.17.0
 
 Agents across workspaces, keyboard navigation between agents, and IDE and Remote Control wiring for Claude sessions. Internally, `extension.js` is now split into modules and checked by CI.

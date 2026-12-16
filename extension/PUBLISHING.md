@@ -80,6 +80,6 @@ ovsx publish claude-tmux-sidebar-<version>.vsix -p <openvsx-token>
 - [ ] `npm run check` passes
 - [ ] `TESTING.md` smoke test passes for both tabs and scrolling
 - [ ] `CHANGELOG.md` updated
-- [ ] `npx @vscode/vsce package` builds with no errors
+- [ ] `npm run package` (from `extension/`) builds with no errors
 - [ ] installed the built `.vsix` and smoke-tested on a real remote machine
 - [ ] LICENSE present (MIT)

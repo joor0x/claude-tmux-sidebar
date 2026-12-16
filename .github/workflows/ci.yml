@@ -18,28 +18,36 @@ jobs:
     strategy:
       matrix:
         node: [20, 22]
+    defaults:
+      run:
+        working-directory: extension
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+          cache-dependency-path: extension/package-lock.json
       - run: npm ci
       - run: npm run check
 
   package:
     needs: check
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extension
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: extension/package-lock.json
       - run: npm ci
-      - run: npx --yes @vscode/vsce package --out agentmux.vsix
+      - run: npm run package -- --out agentmux.vsix
       - uses: actions/upload-artifact@v4
         with:
           name: agentmux-vsix
-          path: agentmux.vsix
+          path: extension/agentmux.vsix
           if-no-files-found: error

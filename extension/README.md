@@ -99,9 +99,11 @@ are hidden by default: add them to `claudeTmux.enabledAgents` to show their tabs
 
 ## Build and install
 
-From this repository:
+From `extension/` in this repository:
 
 ```bash
+cd extension
+npm ci
 npm run check
 npm run package
 ```

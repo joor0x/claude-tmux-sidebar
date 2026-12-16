@@ -55,7 +55,7 @@
     "lint": "eslint .",
     "check": "npm run lint && node test/test.js",
     "test": "node test/test.js",
-    "package": "npx @vscode/vsce package"
+    "package": "npx @vscode/vsce package --baseContentUrl https://github.com/joor0x/claude-tmux-sidebar/blob/HEAD/extension --baseImagesUrl https://github.com/joor0x/claude-tmux-sidebar/raw/HEAD/extension"
   },
   "contributes": {
     "viewsContainers": {
