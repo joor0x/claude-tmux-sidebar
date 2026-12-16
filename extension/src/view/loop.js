@@ -176,7 +176,7 @@ module.exports = {
       state.present = false;
       this.postAgents();
       if (!visible) return;
-      this.view.webview.postMessage({ type: 'nosession', agent, name: s, folder: cwd });
+      this.view.webview.postMessage({ type: 'nosession', agent, name: s, folder: this.instanceCwd(agent) });
       if (!state.sessionsSent) { state.sessionsSent = true; this.pushSessions(agent); }
       return;
     }
@@ -192,7 +192,7 @@ module.exports = {
       this.resetLiveFrame(agent);
       state.present = false;
       this.postAgents();
-      if (visible) this.view.webview.postMessage({ type: 'nosession', agent, name: s, folder: cwd });
+      if (visible) this.view.webview.postMessage({ type: 'nosession', agent, name: s, folder: this.instanceCwd(agent) });
       if (!state.sessionsSent) { state.sessionsSent = true; this.pushSessions(agent); }
       return;
     }

@@ -20,7 +20,7 @@ const { AGENT_PICK_ICONS, parseOtherAgents, summarizeOtherAgents } = require('..
 // nothing here ever captures, types into or manages a foreign session.
 const OTHER_AGENTS_FORMAT = [
   '#{session_name}', '#{session_path}', '#{pane_current_command}', '#{@agentmux_agent_type}',
-  '#{@agentmux_state}', '#{@agentmux_tool}', '#{@agentmux_label}', '#{pane_title}',
+  '#{@agentmux_state}', '#{@agentmux_tool}', '#{@agentmux_label}', '#{@agentmux_root}', '#{pane_title}',
 ].join('\t');
 
 module.exports = {

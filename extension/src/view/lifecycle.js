@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { cfg, workspaceFolder } = require('../config');
 const {
-  runFile, normalizedPath, shellQuote, tmuxSessionTarget, tmuxPaneTarget, delay, fmtDurationShort,
+  runFile, shellQuote, tmuxSessionTarget, tmuxPaneTarget, delay, fmtDurationShort,
 } = require('../util');
 const { tmux } = require('../tmux');
 const { codexArgsHaveDeveloperOverride } = require('../agent-args');
@@ -18,7 +18,7 @@ const {
   BUILTIN_AGENTS, BUILTIN_AGENT_IDS, AGENTS, AGENT_IDS, mirroredSessionNames, parseInstanceId,
   agentTypeOf, agentSpec, normalizedWorkspace,
 } = require('../agents');
-const { sessionBelongsToWorkspace } = require('../sessions');
+const { isWorkspacePath, workspaceRelative, sessionBelongsToWorkspace } = require('../sessions');
 const { launchArgs, agentSessionInfo, launchEnvPrefix } = require('../launch');
 
 module.exports = {
@@ -45,7 +45,7 @@ module.exports = {
       return this.activateSession(agent);
     }
     if (type === 'codex') await this.warnCodexRuleConflict();
-    const args = launchArgs(agent);
+    const args = launchArgs(agent, this.instanceCwd(agent));
     const command = `${spec.command}${args ? ' ' + args : ''}`;
     const s = await this.sessionNameForInstance(agent);
     const existing = await agentSessionInfo(agent, s);
@@ -125,27 +125,56 @@ module.exports = {
   },
 
   async createSession(agent, command) {
-    let cwd = workspaceFolder();
-    if (!cwd) {
+    const root = workspaceFolder();
+    if (!root) {
       vscode.window.showWarningMessage('Open a folder before starting a tmux agent.');
       return;
     }
+    const inst = this.instances.get(agent);
+    const dropUnstarted = () => {
+      if (inst && inst.id !== inst.agentType && !this.agentState[agent]?.present) this.removeExtraInstance(agent);
+    };
+    // Where the session runs: the workspace root, or the subfolder this
+    // instance was started in (kept across a restart or a resume).
+    let cwd = root;
+    let sub = this.instanceSubdir(agent);
+    if (sub) {
+      cwd = path.join(root, sub);
+      let isDir = false;
+      try { isDir = (await fs.promises.stat(cwd)).isDirectory(); } catch { isDir = false; }
+      if (!isDir) {
+        vscode.window.showWarningMessage(`The folder "${sub}" no longer exists in this workspace, so ${this.instanceLabel(agent)} was not started.`);
+        dropUnstarted();
+        return;
+      }
+    }
     if (cfg().get('worktrees')) {
-      const wt = await this.ensureAgentWorktree(agent, cwd);
-      if (wt) cwd = wt;
+      const wt = await this.ensureAgentWorktree(agent, root);
+      // The same subfolder, inside the agent's own worktree — when the worktree
+      // has it (an untracked folder does not exist in a fresh checkout).
+      if (wt && sub && fs.existsSync(path.join(wt, sub))) cwd = path.join(wt, sub);
+      else if (wt) { cwd = wt; sub = ''; }
     }
     const s = await this.sessionNameForInstance(agent);
+    // A subfolder session is stamped with the workspace it belongs to in the
+    // SAME tmux invocation that creates it: the stamp is what makes it ours
+    // (see isWorkspacePath), and a session that existed for even one poll
+    // without it would read as somebody else's.
     const created = await tmux([
       'new-session', '-d', '-s', s,
       '-x', String(this.cols || 80), '-y', String(this.rows || 24), '-c', cwd,
+      ...(sub ? [';', 'set-option', '-t', s, '@agentmux_root', normalizedWorkspace()] : []),
     ]);
     if (!created.ok) {
       if (await sessionBelongsToWorkspace(s)) return this.tick(true);
       vscode.window.showErrorMessage(`Cannot create tmux session "${s}" for this workspace.`);
+      dropUnstarted();
       return;
     }
-    const inst = this.instances.get(agent);
-    if (inst) inst.tmuxTarget = s;
+    if (inst) {
+      inst.tmuxTarget = s;
+      inst.cwd = sub ? cwd : null;
+    }
     // Give the login shell time to install its prompt/key bindings before keys
     // are injected; otherwise fast local starts can race shell initialization.
     await delay(250);
@@ -300,7 +329,7 @@ module.exports = {
     if (type === 'codex') await this.warnCodexRuleConflict();
     const s = await this.sessionNameForInstance(agent);
     if (!await sessionBelongsToWorkspace(s)) return this.startSession(agent);
-    const args = launchArgs(agent);
+    const args = launchArgs(agent, this.instanceCwd(agent));
     const command = `${spec.command}${args ? ' ' + args : ''}`;
     await this.replaceSession(agent, command, 'Restart');
   },
@@ -338,7 +367,7 @@ module.exports = {
     if (isExtra) {
       this.removeExtraInstance(agent);
     } else {
-      if (inst) { inst.tmuxTarget = null; inst.customLabel = null; }
+      if (inst) { inst.tmuxTarget = null; inst.customLabel = null; inst.cwd = null; }
       this.agentState[agent] = this.newAgentState();
       if (this.writerAgent === agent) {
         this.writerAgent = null;
@@ -361,7 +390,8 @@ module.exports = {
   // agent replaced by a restart. This clears them — and ONLY them.
   //
   // Hard rule: a session is a candidate only when its tmux session_path IS this
-  // workspace root. Another project's sessions can never appear here, not even
+  // workspace root (or it was started in a subfolder by this workspace and
+  // still carries the stamp saying so). Another project's sessions can never appear here, not even
   // when their folder is gone, because "their folder is gone" is precisely what
   // we cannot verify as ours. Same for the control clients, whose path is the
   // extension host's cwd: they are excluded outright (they already carry
@@ -373,7 +403,7 @@ module.exports = {
       return;
     }
     const listed = await tmux(['list-sessions', '-F',
-      '#{session_name}\t#{session_path}\t#{session_created}\t#{session_attached}\t#{session_windows}']);
+      '#{session_name}\t#{session_path}\t#{session_created}\t#{session_attached}\t#{session_windows}\t#{@agentmux_root}']);
     if (!listed.ok) {
       vscode.window.showInformationMessage('No tmux server is running — nothing to clean up.');
       return;
@@ -395,7 +425,6 @@ module.exports = {
     // Free-mode sessions are the user's own; AgentMux never created them, so
     // they are never leftovers of ours and can never appear in this list.
     const mirrored = mirroredSessionNames();
-    const here = normalizedPath(cwd);
     // Names currently in use, so a live agent is never mistaken for a leftover.
     const live = new Set();
     for (const agent of this.presentAgents()) {
@@ -404,11 +433,10 @@ module.exports = {
     const items = [];
     for (const line of listed.out.split('\n')) {
       if (!line.trim()) continue;
-      const [name, sessionPath = '', created = '', attached = '', windows = ''] = line.split('\t');
+      const [name, sessionPath = '', created = '', attached = '', windows = '', rootStamp = ''] = line.split('\t');
       // The only gate that matters: is this session rooted in THIS project?
-      const isProjectSession = normalizedPath(sessionPath) === here
-        || !!(sessionPath && here && normalizedPath(sessionPath).startsWith(here + '/.agentmux/worktrees/'));
-      if (!sessionPath || !isProjectSession) continue;
+      if (!sessionPath || !isWorkspacePath(sessionPath, cwd, rootStamp.trim())) continue;
+      const sub = workspaceRelative(sessionPath, cwd);
       if (mirrored.has(name)) continue; // mirrored in free mode, not ours to kill
       if (!prefixes.some((prefix) => name.startsWith(prefix))) continue; // not created by us
       const age = created ? fmtDurationShort(Date.now() - Number(created) * 1000) : '?';
@@ -417,6 +445,7 @@ module.exports = {
         label: name,
         description: [
           isLive ? 'running agent for this project' : 'leftover',
+          sub ? `in ${sub}` : '',
           attached === '1' ? 'attached' : '',
         ].filter(Boolean).join(' · '),
         detail: `${windows || 1} window(s) · up ${age}`,
@@ -473,7 +502,7 @@ module.exports = {
       { modal: true }, 'Delete'
     );
     if (go !== 'Delete') return;
-    const ok = await spec.deleteConversation(id, workspaceFolder());
+    const ok = await spec.deleteConversation(id, this.instanceCwd(agent));
     if (!ok) {
       vscode.window.showWarningMessage(`Could not delete that ${spec.label} conversation.`);
       return;
@@ -503,7 +532,8 @@ module.exports = {
       const [wins, state] = (info.out || '').trim().split('\t');
       items.push({
         label: `${this.instanceLabel(agent)}: ${name}`,
-        description: `${wins || 1} window(s) · ${state || 'detached'}`,
+        description: [`${wins || 1} window(s)`, state || 'detached', this.instanceSubdir(agent) ? `in ${this.instanceSubdir(agent)}` : '']
+          .filter(Boolean).join(' · '),
         session: name,
         agent,
       });
@@ -528,7 +558,7 @@ module.exports = {
         this.invalidateSessionCache(it.agent);
         const inst = this.instances.get(it.agent);
         if (inst && inst.id !== inst.agentType) this.removeExtraInstance(it.agent);
-        else if (inst) { inst.tmuxTarget = null; inst.customLabel = null; }
+        else if (inst) { inst.tmuxTarget = null; inst.customLabel = null; inst.cwd = null; }
       }
     }
     vscode.window.showInformationMessage(`Killed ${picked.length} tmux session(s).`);
@@ -544,7 +574,9 @@ module.exports = {
   // the others hand off to their own resume mechanism — Codex's cwd-filtered
   // native picker, Antigravity's --continue.
   async attachExisting(agent = this.activeAgent, { createNew = false } = {}) {
-    const cwd = workspaceFolder();
+    // Resuming in place stays in the tab's own folder; "resume as a new
+    // instance" starts at the workspace root like any other new instance.
+    const cwd = createNew ? workspaceFolder() : this.instanceCwd(agent);
     if (!cwd) {
       vscode.window.showWarningMessage('Open a folder before resuming an agent session.');
       return;
@@ -571,7 +603,7 @@ module.exports = {
         await this.createSession(inst.id, spec.resumeLatest(launchArgs(inst.id), workspaceFolder()));
         return;
       }
-      await this.replaceSession(agent, spec.resumeLatest(launchArgs(agent), workspaceFolder()), 'Resume');
+      await this.replaceSession(agent, spec.resumeLatest(launchArgs(agent, cwd), cwd), 'Resume');
       return;
     }
     const sessions = await vscode.window.withProgress(

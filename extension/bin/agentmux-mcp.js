@@ -132,7 +132,7 @@ async function handleToolCall(name, args = {}) {
       const res = await queryIpc({ action: 'list', all });
       if (!res.ok) throw new Error(res.message || res.error);
       let text = (res.agents || []).map((a) =>
-        `- ${a.id} (${a.label}): ${a.status}${a.attention ? ` [${a.attention}]` : ''}${a.lastTool ? ` (tool: ${a.lastTool})` : ''}`
+        `- ${a.id} (${a.label}): ${a.status}${a.attention ? ` [${a.attention}]` : ''}${a.lastTool ? ` (tool: ${a.lastTool})` : ''}${a.subdir ? ` (folder: ${a.subdir})` : ''}`
       ).join('\n') || 'No active agents.';
       if (all) {
         text += '\n\nOther workspaces (use the tmux session name as `agent`; the user may be asked to confirm):\n' + ((res.others || []).map((o) =>

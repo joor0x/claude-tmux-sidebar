@@ -6,8 +6,9 @@
 
 const vscode = require('vscode');
 const os = require('os');
+const path = require('path');
 const { cfg, workspaceFolder } = require('../config');
-const { tmuxSessionTarget, tmuxPaneTarget } = require('../util');
+const { normalizedPath, tmuxSessionTarget, tmuxPaneTarget } = require('../util');
 const { controlClient, transportMode, tmux } = require('../tmux');
 const { getProjectDir, listSessions } = require('../history');
 const { AGENT_IDS, agentTypeOf, normalizedWorkspace } = require('../agents');
@@ -113,8 +114,11 @@ module.exports = {
         const backgroundDue = state.status === 'working' || now - state.backgroundPollAt >= 1800;
         const captureBackground = this.view.visible && agent !== this.activeAgent && backgroundDue;
         if (captureBackground) state.backgroundPollAt = now;
+        // Transcripts are filed under the folder the agent runs in, which for
+        // a subfolder session is not the workspace root.
+        const ownCwd = this.instances.get(agent)?.cwd;
         const [stats, tail] = await Promise.all([
-          telemetryOn ? this.tails[agent].poll(cwd, state.hookSessionId || '') : null,
+          telemetryOn ? this.tails[agent].poll(ownCwd ? normalizedPath(ownCwd) : cwd, state.hookSessionId || '') : null,
           captureBackground ? tmux([
             'capture-pane', '-p', '-e', '-t', tmuxPaneTarget(name),
             ';', 'display-message', '-p', '-t', tmuxPaneTarget(name), META_SENTINEL + META_FORMAT,
@@ -201,8 +205,11 @@ module.exports = {
     const labels = agents.map((agent) => this.instanceLabel(agent));
     if (agents.length === 1) {
       const targetType = this.instances.get(agents[0])?.agentType || agentTypeOf(agents[0]) || agents[0];
+      // Read now: an extra instance is dropped as soon as this pass ends, and
+      // "Start again" must bring the agent back in the folder it ran in.
+      const folder = this.instances.get(agents[0])?.cwd ? path.join(workspaceFolder(), this.instanceSubdir(agents[0])) : null;
       vscode.window.showInformationMessage(`${labels[0]} stopped in this workspace.`, 'Start again')
-        .then((choice) => { if (choice === 'Start again') this.startNewSession(targetType); });
+        .then((choice) => { if (choice === 'Start again') this.startNewSession(targetType, folder); });
       return;
     }
     vscode.window.showInformationMessage(

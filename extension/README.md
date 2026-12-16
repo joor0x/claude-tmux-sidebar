@@ -187,6 +187,37 @@ You are no longer limited to one tab per CLI:
   transcript telemetry, the `agentmux` CLI and MCP tools all address instances
   by their unique ID (`claude`, `claude-2`, `codex-2`, …).
 
+## Agents in a subfolder
+
+An agent does not have to start at the workspace root. In a monorepo, or a
+folder that holds several projects, start it where the work is:
+
+- right-click a folder in the **Explorer** → **AgentMux: New Agent in Folder…**;
+- or `＋` → **New agent in folder…** (also in the Command Palette), which asks
+  for the folder.
+
+The folder must be the workspace root or somewhere inside it. The agent gets
+its own tab, named after the folder (`Claude · api`; hover it for the full
+relative path), and everything that depends on where an agent runs follows it:
+
+- the tmux session starts in that folder, and so do restarts and resumes of
+  that tab;
+- past conversations, **Resume** and the transcript telemetry are the
+  subfolder's own (the CLIs file conversations by working directory);
+- the per-turn git delta and the handoff's git context are read there, so a
+  nested repository reports its own changes;
+- relative paths printed on its screen open from that folder;
+- its handoff and arbiter files use `<subfolder>/.claude/agentmux/`
+  (git-ignored), because the agent resolves `.claude/agentmux/…` against its own
+  folder. A briefing between agents in different folders says which is which.
+
+The first tab of each CLI stays the workspace root's: a subfolder session is
+always an extra instance (`<prefix><folder>__2`, …). It is stamped with the
+workspace that started it (`@agentmux_root`), which is how AgentMux recognises
+it after a reload — and why a second window opened directly on that subfolder
+does not take it over. With `claudeTmux.worktrees` on, the agent starts in the
+same subfolder of its own worktree.
+
 ## Pasting & dropping images
 
 - **Clipboard image paste (`Ctrl/Cmd+V`)**: paste screenshots or copied images
@@ -373,6 +404,7 @@ Add first-class agent definitions for **Aider**, **Goose**, **Cursor CLI**, and 
 | `claudeTmux.lastAgent` | `Ctrl/Cmd+Shift+Alt+L` | Toggle back to the agent you were on before. |
 | `claudeTmux.jumpAgent` | `Ctrl/Cmd+Shift+Alt+1…9` | The Nth running agent (`{ "index": 2 }` in your own keybinding). |
 | `claudeTmux.newInstance` | `Ctrl/Cmd+Shift+Alt+N` | Start a new agent instance (asks which type). |
+| `claudeTmux.newInstanceInFolder` | — | **New Agent in Folder…** — start an agent in a subfolder of the workspace (also on folders in the Explorer). |
 
 These work from anywhere in the window, the mirror included. With the AgentMux
 view focused, `Alt+1…9` also switches tabs and `F6` moves focus from the mirror

@@ -244,6 +244,12 @@
         "icon": "$(add)"
       },
       {
+        "command": "claudeTmux.newInstanceInFolder",
+        "title": "New Agent in Folder…",
+        "category": "AgentMux",
+        "icon": "$(folder-opened)"
+      },
+      {
         "command": "claudeTmux.renameInstance",
         "title": "Rename active agent instance…",
         "category": "AgentMux",
@@ -280,6 +286,13 @@
         {
           "command": "claudeTmux.moveView",
           "when": "view == claudeTmux.view"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "claudeTmux.newInstanceInFolder",
+          "when": "explorerResourceIsFolder && workspaceFolderCount > 0",
+          "group": "navigation@90"
         }
       ],
       "commandPalette": [
@@ -353,6 +366,9 @@
         },
         {
           "command": "claudeTmux.newInstance"
+        },
+        {
+          "command": "claudeTmux.newInstanceInFolder"
         },
         {
           "command": "claudeTmux.renameInstance"

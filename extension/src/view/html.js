@@ -76,6 +76,7 @@ module.exports = {
     // name. The Remove entry appears only once there is something to remove.
     const freeMenuHtml = `
         <div class="launch-sep" role="separator"></div>
+        <button role="menuitem" data-action="startInFolder" title="Start an agent in a subfolder of this workspace instead of its root"><i class="agent-swatch swatch-none" aria-hidden="true"></i>New agent in folder…</button>
         <button role="menuitem" data-action="addTmuxSession"><i class="agent-swatch swatch-none" aria-hidden="true"></i>Mirror a tmux session…</button>`
       + (roster.some((a) => a.custom)
         ? `

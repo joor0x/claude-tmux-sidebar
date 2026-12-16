@@ -3,14 +3,18 @@
 // files, installed on the prototype at the bottom.
 
 const vscode = require('vscode');
+const fs = require('fs');
+const path = require('path');
 const { cfg, workspaceFolder } = require('../config');
+const { normalizedPath } = require('../util');
 const { TMUX_PROBE_TIMEOUT_MS, tmux, PipeTap } = require('../tmux');
 const {
   AGENTS, AGENT_IDS, derivedAccent, derivedMark, mirroredSessionNames, agentTypeOf, agentSpec,
   formatInstanceId,
 } = require('../agents');
 const {
-  baseSessionNameForInstance, pathHash, isWorkspacePath, matchSessionToAgentType, sessionName,
+  baseSessionNameForInstance, pathHash, isWorkspacePath, isInsideWorkspace, workspaceRelative,
+  matchSessionToAgentType, sessionName, uriToHostPath,
 } = require('../sessions');
 const { launchArgs } = require('../launch');
 const { TranscriptTail, EventLog } = require('../telemetry');
@@ -98,6 +102,9 @@ class ClaudeTmuxView {
         instanceNum,
         tmuxTarget: tmuxTarget || null,
         customLabel: customLabel ? String(customLabel).trim().slice(0, 24) : null,
+        // The folder the session runs in when that is NOT the workspace root
+        // (a session started in a subfolder); null means the root.
+        cwd: null,
       };
       this.instances.set(id, inst);
     } else {
@@ -149,12 +156,43 @@ class ClaudeTmuxView {
     return out;
   }
 
+  // ---- per-instance folder ---------------------------------------------------
+  // Every session has one folder it runs in. For most that is the workspace
+  // root; one started in a subfolder keeps its own. Whatever is keyed by the
+  // agent's working directory — its transcripts, its resume list, the git
+  // delta, the file channel, relative paths on its screen — must ask here
+  // instead of assuming the root.
+  instanceCwd(id) {
+    return this.instances.get(id)?.cwd || workspaceFolder();
+  }
+
+  // The instance's folder relative to the workspace root; '' at the root.
+  instanceSubdir(id) {
+    const cwd = this.instances.get(id)?.cwd;
+    return cwd ? workspaceRelative(cwd) : '';
+  }
+
   instanceLabel(id) {
     const inst = this.instances.get(id);
     const spec = inst ? AGENTS[inst.agentType] : agentSpec(id);
     if (!spec) return id || '';
     if (inst?.customLabel) return inst.customLabel;
     if (!inst) return spec.label;
+    // A subfolder session is told apart by where it runs, not by its slot
+    // number: "Claude · api" says more than "Claude 2". The number comes back
+    // only when two of the same CLI share the folder.
+    const sub = this.instanceSubdir(id);
+    if (sub) {
+      let twin = false;
+      for (const other of this.instances.values()) {
+        if (other !== inst && other.agentType === inst.agentType && this.agentState[other.id]?.present
+          && this.instanceSubdir(other.id) === sub) twin = true;
+      }
+      const name = twin ? `${spec.label} ${inst.instanceNum}` : spec.label;
+      const room = Math.max(6, 24 - name.length - 3);
+      const leaf = path.basename(sub);
+      return `${name} · ${leaf.length > room ? leaf.slice(0, room - 1) + '…' : leaf}`;
+    }
     if (inst.instanceNum > 1) return `${spec.label} ${inst.instanceNum}`;
     let presentOfType = 0;
     for (const other of this.instances.values()) {
@@ -197,7 +235,7 @@ class ClaudeTmuxView {
     if (!cwd) return false;
     const listed = await tmux([
       'list-sessions', '-F',
-      '#{session_name}\t#{session_path}\t#{@agentmux_agent_type}\t#{@agentmux_instance}\t#{@agentmux_label}',
+      '#{session_name}\t#{session_path}\t#{@agentmux_agent_type}\t#{@agentmux_instance}\t#{@agentmux_label}\t#{@agentmux_root}',
     ], TMUX_PROBE_TIMEOUT_MS);
     if (!listed.ok || !listed.out.trim()) return false;
     const mirrored = mirroredSessionNames();
@@ -209,12 +247,19 @@ class ClaudeTmuxView {
     let added = false;
     for (const line of listed.out.split('\n')) {
       if (!line.trim()) continue;
-      const [name, sessionPath = '', explicitType = '', explicitInstance = '', explicitLabel = ''] = line.split('\t');
+      const [name, sessionPath = '', explicitType = '', explicitInstance = '', explicitLabel = '', rootStamp = ''] = line.split('\t');
       if (!name || name.startsWith('_agentmux_ctl_') || mirrored.has(name)) continue;
-      if (!isWorkspacePath(sessionPath, cwd)) continue;
+      if (!isWorkspacePath(sessionPath, cwd, rootStamp.trim())) continue;
+      // A stamped session away from the root is a subfolder session: the
+      // folder it runs in is read back from tmux, so it survives a reload.
+      const subCwd = rootStamp.trim() && normalizedPath(sessionPath) !== normalizedPath(cwd) ? sessionPath : null;
       const existing = knownTargets.get(name);
       if (existing) {
         if (!existing.tmuxTarget) existing.tmuxTarget = name;
+        if ((existing.cwd || null) !== subCwd) {
+          existing.cwd = subCwd;
+          added = true;
+        }
         const cleanLabel = explicitLabel.trim().slice(0, 24) || null;
         if (cleanLabel && !existing.customLabel) {
           existing.customLabel = cleanLabel;
@@ -255,7 +300,8 @@ class ClaudeTmuxView {
       const inst = this.ensureInstance(id, agentType, instanceNum, name, explicitLabel.trim() || null);
       if (inst) {
         knownTargets.set(name, inst);
-        if (wasNew) added = true;
+        if (wasNew || (inst.cwd || null) !== subCwd) added = true;
+        inst.cwd = subCwd;
       }
     }
     return added;
@@ -265,19 +311,30 @@ class ClaudeTmuxView {
   // for `agentType`. Slot 1 is reused when idle/absent; otherwise `<type>-2`,
   // `<type>-3`, ... with `<base>__<n>` (disambiguated by pathHash if another
   // workspace owns that name).
-  async allocateNewInstance(agentType) {
+  //
+  // `folder` starts the session in a subfolder of the workspace instead of its
+  // root. Such a session never takes slot 1: the primary tab of each CLI is the
+  // workspace root's, so "Start Claude" keeps meaning what it always meant.
+  async allocateNewInstance(agentType, folder = null) {
     const cwd = workspaceFolder();
     if (!cwd || !AGENTS[agentType] || AGENTS[agentType].attachSession) return null;
+    const subCwd = folder && normalizedPath(folder) !== normalizedPath(cwd) ? folder : null;
+    if (subCwd && !isInsideWorkspace(subCwd, cwd)) return null;
     await this.discoverWorkspaceSessions();
-    const listed = await tmux(['list-sessions', '-F', '#{session_name}\t#{session_path}'], TMUX_PROBE_TIMEOUT_MS);
+    const listed = await tmux(['list-sessions', '-F', '#{session_name}\t#{session_path}\t#{@agentmux_root}'], TMUX_PROBE_TIMEOUT_MS);
     const allSessions = new Map();
+    const stamps = new Map();
     if (listed.ok && listed.out) {
       for (const line of listed.out.split('\n')) {
         if (!line.trim()) continue;
-        const [name, sessionPath = ''] = line.split('\t');
-        if (name) allSessions.set(name, sessionPath);
+        const [name, sessionPath = '', rootStamp = ''] = line.split('\t');
+        if (name) {
+          allSessions.set(name, sessionPath);
+          stamps.set(name, rootStamp.trim());
+        }
       }
     }
+    const owned = (name) => isWorkspacePath(allSessions.get(name), cwd, stamps.get(name));
     const hash = pathHash(cwd);
     const inUseTargets = new Set();
     for (const inst of this.instances.values()) {
@@ -286,7 +343,7 @@ class ClaudeTmuxView {
         if (t) inUseTargets.add(t);
       }
     }
-    for (let n = 1; n < 100; n++) {
+    for (let n = subCwd ? 2 : 1; n < 100; n++) {
       const id = formatInstanceId(agentType, n);
       if (this.agentState[id]?.present) continue;
       const base = baseSessionNameForInstance(agentType, n, cwd);
@@ -294,7 +351,7 @@ class ClaudeTmuxView {
       let candidate = base;
       const ownerPath = allSessions.get(base);
       if (ownerPath !== undefined) {
-        if (!isWorkspacePath(ownerPath, cwd)) {
+        if (!owned(base)) {
           candidate = `${base}-${hash}`;
         } else {
           // A session with this name already exists in this workspace.
@@ -306,24 +363,81 @@ class ClaudeTmuxView {
       }
       if (allSessions.has(candidate) && candidate !== base) {
         // Disambiguated hashed name also exists; skip if already in use or n >= 2.
-        if (inUseTargets.has(candidate) || n >= 2 || !isWorkspacePath(allSessions.get(candidate), cwd)) continue;
+        if (inUseTargets.has(candidate) || n >= 2 || !owned(candidate)) continue;
       }
       const inst = this.ensureInstance(id, agentType, n, candidate);
+      if (inst) inst.cwd = subCwd;
       return inst;
     }
     return null;
   }
 
-  async startNewSession(agentType) {
+  async startNewSession(agentType, folder = null) {
     const type = agentTypeOf(agentType) || agentType;
     if (!AGENTS[type]) return;
     if (AGENTS[type].attachSession) return this.startSession(type);
-    const inst = await this.allocateNewInstance(type);
+    const inst = await this.allocateNewInstance(type, folder);
     if (!inst) {
-      vscode.window.showWarningMessage('Open a folder before starting a tmux agent.');
+      vscode.window.showWarningMessage(workspaceFolder()
+        ? 'An agent can only be started in the workspace folder or one of its subfolders.'
+        : 'Open a folder before starting a tmux agent.');
       return;
     }
     return this.startSession(inst.id);
+  }
+
+  // "New Agent in Folder…": from the command palette or the + menu (asks for
+  // the folder) and from the Explorer's context menu (the folder is the one
+  // right-clicked; a file stands for the folder it is in).
+  async startInFolder(target, agentType) {
+    const root = workspaceFolder();
+    if (!root) {
+      vscode.window.showWarningMessage('Open a folder before starting a tmux agent.');
+      return;
+    }
+    let folder = typeof target === 'string' ? uriToHostPath(target) : (target?.fsPath || '');
+    if (!folder) {
+      const base = vscode.workspace.workspaceFolders?.[0]?.uri;
+      const picked = await vscode.window.showOpenDialog({
+        canSelectFiles: false,
+        canSelectFolders: true,
+        canSelectMany: false,
+        defaultUri: base,
+        openLabel: 'Start agent here',
+        title: 'AgentMux: folder to start the agent in',
+      });
+      folder = picked?.[0]?.fsPath || '';
+      if (!folder) return;
+    }
+    try {
+      if (!(await fs.promises.stat(folder)).isDirectory()) folder = path.dirname(folder);
+    } catch {
+      vscode.window.showWarningMessage(`"${folder}" is not a folder on this host.`);
+      return;
+    }
+    if (!isInsideWorkspace(folder, root)) {
+      vscode.window.showWarningMessage(
+        `"${folder}" is outside this workspace. An agent can only be started in "${path.basename(root)}" or one of its subfolders.`
+      );
+      return;
+    }
+    const type = typeof agentType === 'string' && AGENTS[agentType] && !AGENTS[agentType].attachSession
+      ? agentType
+      : await this.pickAgentType(`Start which CLI agent in ${workspaceRelative(folder, root) || path.basename(root)}?`);
+    if (!type) return;
+    // From the Explorer the side bar may not even be open yet: show where the
+    // new tab is about to appear.
+    try { await vscode.commands.executeCommand('claudeTmux.view.focus'); } catch { /* view not available */ }
+    return this.startNewSession(type, folder);
+  }
+
+  async pickAgentType(placeHolder) {
+    const startable = AGENT_IDS.filter((id) => !AGENTS[id]?.attachSession);
+    if (startable.length <= 1) return startable[0] || null;
+    const picked = await vscode.window.showQuickPick(
+      startable.map((id) => ({ label: AGENTS[id].label, agentType: id })), { placeHolder }
+    );
+    return picked?.agentType || null;
   }
 
   async promptNewInstance() {
@@ -508,6 +622,7 @@ class ClaudeTmuxView {
       case 'resize':  return this.setSize(m.cols, m.rows);
       case 'start':   return m.createNew ? this.startNewSession(m.agent) : this.startSession(m.agent);
       case 'startNew': return this.startNewSession(m.agent);
+      case 'startInFolder': return this.startInFolder();
       case 'killInstance': return this.kill(m.agent);
       case 'renameInstance': return this.renameInstance(m.agent);
       case 'attach':  return this.attachExisting(m.agent, { createNew: !!m.createNew });
@@ -581,8 +696,9 @@ class ClaudeTmuxView {
   // disconnected state, to avoid re-reading JSONL every tick).
   async pushSessions(agent = this.activeAgent) {
     if (!this.view) return;
-    const cwd = workspaceFolder();
-    if (!cwd) return;
+    if (!workspaceFolder()) return;
+    // A subfolder session's conversations are filed under its own folder.
+    const cwd = this.instanceCwd(agent);
     const spec = agentSpec(agent);
     const list = spec?.listSessions ? await spec.listSessions(cwd) : [];
     this.view.webview.postMessage({
@@ -607,7 +723,8 @@ class ClaudeTmuxView {
       await this.createSession(inst.id, spec.resumeById(id, launchArgs(inst.id), workspaceFolder()));
       return;
     }
-    await this.replaceSession(agent, spec.resumeById(id, launchArgs(agent), workspaceFolder()), 'Resume');
+    const cwd = this.instanceCwd(agent);
+    await this.replaceSession(agent, spec.resumeById(id, launchArgs(agent, cwd), cwd), 'Resume');
   }
 }
 

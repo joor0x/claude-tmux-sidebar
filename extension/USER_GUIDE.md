@@ -44,6 +44,12 @@ detected for this workspace. Use the initial launcher or `＋` to start an agent
 sessions and automatically rediscovered on startup). Double-click any tab to
 rename it, or click `×` on hover to kill only that instance.
 
+To start an agent somewhere other than the workspace root, right-click a folder
+in the Explorer and choose **AgentMux: New Agent in Folder…** (or `＋` → **New
+agent in folder…**). The tab is named after the folder (`Claude · api`), and
+its resume list, telemetry, git delta, clickable paths and handoff files all
+belong to that folder. Restarting or resuming the tab keeps it there.
+
 ### Claude tab
 
 - **Start new Claude** creates `tmux_claude_<folder>` in the workspace root.
@@ -232,6 +238,13 @@ wrong sequence types visible junk into the input box, so it is never guessed.
 The name is not the security boundary. Before capture, input, resize, restart or
 kill, the extension checks that tmux reports `session_path` equal to the current
 workspace root. Tmux targets also use exact-name syntax.
+
+A session started with **New Agent in Folder…** runs in a subfolder, so its
+`session_path` is not the root. It carries `@agentmux_root`, the workspace that
+started it, and is accepted only when that stamp names this workspace and the
+path lies inside it. A session in a subfolder without the stamp is never
+adopted (it may be another project nested in this one), and a stamped one is
+not adopted by a window opened directly on the subfolder.
 
 If another project with the same basename already owns `tmux_claude_<folder>`,
 `tmux_codex_<folder>`, `tmux_opencode_<folder>`, `tmux_hermes_<folder>`,

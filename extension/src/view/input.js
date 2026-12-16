@@ -224,9 +224,16 @@ module.exports = {
     const cwd = workspaceFolder();
     if (!cwd || typeof message.path !== 'string' || !message.path || message.path.length > 1024) return;
     const raw = message.path.replace(/^\.\//, '');
-    let target = path.isAbsolute(raw) ? raw : path.join(cwd, raw);
+    // A relative path on an agent's screen is relative to where that agent
+    // runs: its own subfolder first, then the workspace root.
+    const bases = [...new Set([this.instanceCwd(this.activeAgent), cwd])];
+    let target = raw;
     let exists = false;
-    try { exists = (await fs.promises.stat(target)).isFile(); } catch { exists = false; }
+    for (const base of path.isAbsolute(raw) ? [''] : bases) {
+      target = base ? path.join(base, raw) : raw;
+      try { exists = (await fs.promises.stat(target)).isFile(); } catch { exists = false; }
+      if (exists) break;
+    }
     if (!exists) {
       const base = path.basename(raw);
       const found = await vscode.workspace.findFiles(`**/${base}`, '**/node_modules/**', 2);

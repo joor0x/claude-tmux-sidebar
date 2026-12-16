@@ -46,6 +46,9 @@ function activate(context) {
         ? provider.startNewSession(agentType)
         : provider.promptNewInstance()
     )),
+    // From the palette (asks for the folder) or the Explorer context menu,
+    // which passes the right-clicked resource.
+    vscode.commands.registerCommand('claudeTmux.newInstanceInFolder', (uri, agentType) => provider.startInFolder(uri, agentType)),
     vscode.commands.registerCommand('claudeTmux.renameInstance', (id) => provider.renameInstance(typeof id === 'string' ? id : undefined)),
     // The status bar already says which agent wants you; clicking it should
     // take you there rather than to whatever is merely next in the roster.

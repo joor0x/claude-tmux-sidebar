@@ -92,7 +92,8 @@ function handleResponse(req, res) {
           const id = a.id.padEnd(15);
           const st = (a.status + (a.attention ? ` (${a.attention})` : '')).padEnd(13);
           const detail = a.lastTool || a.model || '';
-          console.log(`${id} ${st} ${detail}`);
+          // An agent started in a subfolder says where it runs.
+          console.log(`${id} ${st} ${detail}${a.subdir ? `${detail ? '  ' : ''}in ${a.subdir}` : ''}`);
         }
       }
       if (req.all) {

@@ -85,8 +85,11 @@ module.exports = {
     const deliver = async (agent) => {
       const name = this.cachedReadySession(agent, cwd) || await this.sessionNameForInstance(agent);
       const prompt = this.arbiterPrompt(agent, arb.id, question);
-      const answerFile = this.channelFile(`answer-${arb.id}-${agent}.md`);
-      if (answerFile) fs.promises.unlink(answerFile).catch(() => {});
+      const answerFile = this.channelFile(`answer-${arb.id}-${agent}.md`, agent);
+      if (answerFile) {
+        try { this.ensureChannelDir(agent); } catch { /* the agent creates it, or falls back to the pane */ }
+        fs.promises.unlink(answerFile).catch(() => {});
+      }
       const ok = await this.withInputSuspended(agent, async () => {
         const info = await agentSessionInfo(agent, name);
         if (!info.ready || ['working', 'needs-input'].includes(this.agentState[agent].status)) {
@@ -119,7 +122,7 @@ module.exports = {
     const gather = (agent, name) => this.waitForMarkedBlock({
       prefix: 'ARBITER',
       id: `${arb.id}-${agent}`,
-      file: this.channelFile(`answer-${arb.id}-${agent}.md`),
+      file: this.channelFile(`answer-${arb.id}-${agent}.md`, agent),
       paneName: name,
       timeoutMs: 180000,
       active: () => this.arbiter === arb && arb.phase === 'gathering',

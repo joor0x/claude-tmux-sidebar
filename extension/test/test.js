@@ -26,6 +26,8 @@ let quickPickItems = null;
 let sessionListOutput = null;
 let adoptListOutput = null;
 let othersListOutput = null;
+const subSessions = new Map();
+let trackNewSessions = false;
 let foreignStates = null; // queue of "command\tstate" answers for a foreign pane
 let warningCalls = [];
 let callerSession = null; // what `display-message -t %N '#{session_name}'` answers
@@ -96,6 +98,46 @@ function execFile(command, args, options, callback) {
     return callback(null, '', '');
   }
   if (command !== 'tmux') return callback(null, '', '');
+  // A small stateful server for the subfolder tests: it remembers the sessions
+  // it is asked to create (path, workspace stamp, session options) and answers
+  // every probe from that record — anything it was not asked to create does
+  // not exist.
+  if (trackNewSessions) {
+    const bare = (target) => String(target || '').replace(/^=|:$/g, '');
+    if (args[0] === 'new-session') {
+      const stamp = args.indexOf('@agentmux_root');
+      const name = args[args.indexOf('-s') + 1];
+      subSessions.set(name, {
+        path: args[args.indexOf('-c') + 1],
+        root: stamp >= 0 ? args[stamp + 1] : '',
+        agent: name.startsWith('codex_') ? 'codex' : 'claude',
+        options: {},
+      });
+      return callback(null, '', '');
+    }
+    if (args[0] === 'kill-session') {
+      subSessions.delete(bare(args[args.indexOf('-t') + 1]));
+      return callback(null, '', '');
+    }
+    if (args[0] === 'set-option' && !args.includes('-p')) {
+      const session = subSessions.get(bare(args[args.indexOf('-t') + 1]));
+      if (session) session.options[args.at(-2)] = args.at(-1);
+      return callback(null, '', '');
+    }
+    if (args[0] === 'list-sessions') {
+      const format = args[args.indexOf('-F') + 1];
+      const lines = [...subSessions].map(([name, session]) => format.replace(/#\{([^}]+)\}/g, (_, key) => (
+        key === 'session_name' ? name
+          : key === 'session_path' ? session.path
+          : key === '@agentmux_root' ? session.root
+          : session.options[key] || ''
+      )));
+      return callback(null, lines.join('\n') + (lines.length ? '\n' : ''), '');
+    }
+    if (args[0] === 'display-message' && !subSessions.has(bare(args[args.indexOf('-t') + 1]))) {
+      return callback(null, '\n', '');
+    }
+  }
   if (args[0] === 'display-message' && callerSession && args.at(-1) === '#{session_name}') {
     return callback(null, callerSession + '\n', '');
   }
@@ -104,7 +146,11 @@ function execFile(command, args, options, callback) {
   }
   if (args[0] === 'display-message') {
     const format = args[args.length - 1];
-    if (format === '#{session_path}') {
+    // Sessions the fake server was asked to create in a subfolder answer with
+    // the path and workspace stamp they were created with.
+    const sub = subSessions.get(String(args[args.indexOf('-t') + 1] || '').replace(/^=|:$/g, ''));
+    if (format === '#{session_path}\t#{@agentmux_root}') {
+      if (sub) return callback(null, `${sub.path}\t${sub.root}\n`, '');
       const target = args[args.indexOf('-t') + 1] || '';
       // Sessions named *_other belong to a different project, so ownership
       // checks on them must fail exactly as they would in reality.
@@ -118,6 +164,9 @@ function execFile(command, args, options, callback) {
       return callback(null, workspace + '\n', '');
     }
     if (format.includes('@claude_tmux_agent')) {
+      if (sub) {
+        return callback(null, `${sub.path}\t${sub.agent}\t1\t${sub.agent}\t1700000000\tgen-a\t\t\t\t4242\t999\t0\t\t${sub.root}\t\n`, '');
+      }
       if (agentInfoOutput != null) return callback(null, workspace + '\t' + agentInfoOutput, '');
       const target = args[args.indexOf('-t') + 1];
       // Same conventions as #{session_path} above: a *_other session lives in a
@@ -1074,7 +1123,7 @@ async function run() {
   // marker, running, command, created, generation, hookState, hookTool,
   // hookSessionId, panePid, serverPid, title.
   const paneInfo = (command, title, panePid = '4242', serverPid = '999') =>
-    `\t\t${command}\t1700000000\tgen-a\t\t\t\t${panePid}\t${serverPid}\t0\t\t${title}\n`;
+    `\t\t${command}\t1700000000\tgen-a\t\t\t\t${panePid}\t${serverPid}\t0\t\t\t${title}\n`;
 
   agentInfoOutput = paneInfo('node', 'Claude Code — refactor the tick loop');
   assert.strictEqual((await agentSessionInfo('claude', 'adopted_pane')).ready, true,
@@ -2810,7 +2859,7 @@ async function run() {
     messages.length = 0;
     // A pane someone scrolled from an attached terminal: healthy agent, but the
     // pane sits in copy-mode, where send-keys is silently eaten.
-    agentInfoOutput = 'claude\t1\tclaude\t1700000000\tgen-a\t\t\t\t4242\t999\t1\tcopy-mode\tClaude Code\n';
+    agentInfoOutput = 'claude\t1\tclaude\t1700000000\tgen-a\t\t\t\t4242\t999\t1\tcopy-mode\t\tClaude Code\n';
     await provider.pollPresence(true);
     assert.strictEqual(provider.agentState.claude.present, true, 'a pane in copy mode is still a running agent');
     assert.strictEqual(provider.agentState.claude.paneMode, 'copy-mode', 'the presence probe must report the pane mode');
@@ -2837,7 +2886,7 @@ async function run() {
 
     // Modes that do not take -X commands (clock) end with the first key on
     // their own; never send a cancel that tmux would refuse.
-    agentInfoOutput = 'claude\t1\tclaude\t1700000000\tgen-a\t\t\t\t4242\t999\t1\tclock-mode\tClaude Code\n';
+    agentInfoOutput = 'claude\t1\tclaude\t1700000000\tgen-a\t\t\t\t4242\t999\t1\tclock-mode\t\tClaude Code\n';
     await provider.pollPresence(true);
     assert.strictEqual(provider.agentState.claude.paneMode, 'clock-mode');
     calls.length = 0;
@@ -2847,7 +2896,7 @@ async function run() {
     assert.strictEqual(sendCalls().length, 1);
 
     // Back to a plain pane: the flag clears without any input.
-    agentInfoOutput = 'claude\t1\tclaude\t1700000000\tgen-a\t\t\t\t4242\t999\t0\t\tClaude Code\n';
+    agentInfoOutput = 'claude\t1\tclaude\t1700000000\tgen-a\t\t\t\t4242\t999\t0\t\t\tClaude Code\n';
     await provider.pollPresence(true);
     assert.strictEqual(provider.agentState.claude.paneMode, '', 'leaving the mode in tmux clears the flag on the next probe');
     agentInfoOutput = null;
@@ -3330,7 +3379,9 @@ async function run() {
 
   // ---- agents in other workspaces -------------------------------------------
   {
-    const row = (...cols) => cols.join('\t');
+    // name, path, command, type, state, tool, label — then the (empty) workspace
+    // stamp, then the pane title.
+    const row = (...cols) => [...cols.slice(0, 7), '', ...cols.slice(7)].join('\t');
     const listing = [
       row('_agentmux_ctl_1', '/elsewhere', 'tmux', '', '', '', '', ''),
       row('tmux_claude_here', workspace, 'claude', 'claude', 'working', 'Bash', '', 'mine'),
@@ -3583,11 +3634,11 @@ async function run() {
       const agyProvider = makeProvider();
       const prevInfo = agentInfoOutput;
       try {
-        agentInfoOutput = `antigravity\t1\tagy\t1700000000\tgen-a\t\t\t\t1001\t99\t0\t\t${os.hostname()}\n`;
+        agentInfoOutput = `antigravity\t1\tagy\t1700000000\tgen-a\t\t\t\t1001\t99\t0\t\t\t${os.hostname()}\n`;
         await agyProvider.pollPresence(true);
         assert.strictEqual(agyProvider.agentState.antigravity.paneTitle, 'AntiGravity Tab Subtitle Issue');
 
-        agentInfoOutput = 'antigravity\t1\tagy\t1700000000\tgen-a\t\t\t\t1001\t99\t0\t\tNative OSC Title\n';
+        agentInfoOutput = 'antigravity\t1\tagy\t1700000000\tgen-a\t\t\t\t1001\t99\t0\t\t\tNative OSC Title\n';
         await agyProvider.pollPresence(true);
         assert.strictEqual(agyProvider.agentState.antigravity.paneTitle, 'Native OSC Title');
       } finally {
@@ -3646,6 +3697,129 @@ async function run() {
     assert.match(css, /\.launch-menu\s*\{[^}]*overflow-y:\s*auto/, 'launch menu scrolls in short bottom panels');
     assert.match(css, /\.card\s*\{[^}]*overflow-y:\s*auto/, 'overlay card scrolls in short bottom panels');
     assert.match(css, /#overlay\s*\{[^}]*overflow-y:\s*auto/, 'overlay container scrolls in short bottom panels');
+  }
+
+  {
+    // ---- sessions in a subfolder of the workspace -----------------------------
+    const { isWorkspacePath, isInsideWorkspace, workspaceRelative, sessionBelongsToWorkspace, invalidateWorkspacePathCache } = internals;
+    const subDir = path.join(workspace, 'src', 'view');
+    const folderName = path.basename(workspace).replace(/[:.]/g, '_');
+    const realRoot = fs.realpathSync.native(workspace);
+
+    // Ownership: a path inside the workspace proves nothing on its own; the
+    // stamp of the workspace that launched the session does.
+    assert.strictEqual(isWorkspacePath(workspace, workspace), true);
+    assert.strictEqual(isWorkspacePath(subDir, workspace), false,
+      'an unstamped session in a subfolder may be a nested project: never claimed');
+    assert.strictEqual(isWorkspacePath(subDir, workspace, workspace), true,
+      'a subfolder session stamped by this workspace is ours');
+    assert.strictEqual(isWorkspacePath(subDir, subDir, workspace), false,
+      'a window opened on the subfolder itself does not claim the parent workspace\'s session');
+    assert.strictEqual(isWorkspacePath('/tmp/elsewhere', workspace, workspace), false,
+      'a stamp cannot pull in a session that sits outside the workspace');
+    assert.strictEqual(isWorkspacePath(subDir, workspace, '/tmp/another-project'), false);
+    assert.strictEqual(isInsideWorkspace(subDir, workspace), true);
+    assert.strictEqual(isInsideWorkspace(path.dirname(workspace), workspace), false);
+    assert.strictEqual(isInsideWorkspace(workspace + '-sibling', workspace), false, 'a sibling sharing the prefix is not inside');
+    assert.strictEqual(workspaceRelative(subDir, workspace), 'src/view');
+    assert.strictEqual(workspaceRelative(workspace, workspace), '');
+    assert.strictEqual(workspaceRelative(path.join(workspace, '.agentmux', 'worktrees', 'claude-2', 'src', 'view'), workspace), 'src/view',
+      'the worktree prefix is not part of how the folder reads');
+
+    const savedAnswer = warningAnswer;
+    const savedFolders = vscode.workspace.workspaceFolders;
+    const sub = makeProvider();
+    sub._ide.waited = true; // the one-off wait for the window's IDE lock is not under test here
+    trackNewSessions = true;
+    subSessions.clear();
+    try {
+      calls.length = 0;
+      await sub.startInFolder(path.dirname(workspace), 'claude');
+      assert.ok(!calls.some((c) => c.args[0] === 'new-session'), 'a folder outside the workspace is refused');
+      assert.ok(!sub.hasInstance('claude-2'));
+
+      await sub.startInFolder({ fsPath: subDir }, 'claude');
+      const created = calls.find((c) => c.args[0] === 'new-session');
+      assert.ok(created, 'the session is created');
+      const name = `tmux_${folderName}__2`;
+      assert.strictEqual(created.args[created.args.indexOf('-s') + 1], name,
+        'a subfolder session never takes slot 1: the primary tab stays the workspace root\'s');
+      assert.strictEqual(created.args[created.args.indexOf('-c') + 1], subDir, 'tmux starts it in the subfolder');
+      assert.deepStrictEqual(created.args.slice(created.args.indexOf(';')), [';', 'set-option', '-t', name, '@agentmux_root', realRoot],
+        'and it is stamped with its workspace in the same invocation that creates it');
+      const inst = sub.instances.get('claude-2');
+      assert.ok(inst && sub.agentState['claude-2'].present, 'the new tab is live');
+      assert.strictEqual(inst.cwd, subDir);
+      assert.strictEqual(sub.instances.get('claude').cwd, null);
+      assert.strictEqual(sub.instanceCwd('claude-2'), subDir);
+      assert.strictEqual(sub.instanceCwd('claude'), workspace, 'every other tab keeps the workspace root');
+      assert.strictEqual(sub.instanceSubdir('claude-2'), 'src/view');
+      assert.strictEqual(sub.instanceLabel('claude-2'), 'Claude · view', 'the tab is named after where it runs');
+      assert.strictEqual(sub.channelDir('claude-2'), path.join(subDir, '.claude', 'agentmux'),
+        'its coordination files live where its relative paths resolve');
+      assert.strictEqual(sub.channelDir('claude'), path.join(workspace, '.claude', 'agentmux'));
+      assert.strictEqual(await sessionBelongsToWorkspace(name), true);
+      sub.postAgents();
+      assert.strictEqual(lastOfType('agents').agents['claude-2'].subdir, 'src/view');
+      messages.length = 0;
+      await sub.pushSessions('claude-2');
+      assert.strictEqual(lastOfType('sessions').folder, subDir, 'past conversations are listed for the subfolder');
+
+      // A second agent of the same CLI in the same folder brings the number back.
+      await sub.startInFolder(subDir, 'claude');
+      assert.strictEqual(sub.instances.get('claude-3')?.cwd, subDir);
+      assert.strictEqual(sub.instanceLabel('claude-2'), 'Claude 2 · view');
+      assert.strictEqual(sub.instanceLabel('claude-3'), 'Claude 3 · view');
+
+      // A reloaded window reads the folder back from tmux.
+      const reloaded = makeProvider();
+      await reloaded.pollPresence(true);
+      assert.strictEqual(reloaded.instances.get('claude-2')?.cwd, subDir, 'the folder survives a window reload');
+      assert.strictEqual(reloaded.agentState['claude-2'].present, true);
+
+      // A window opened directly on the subfolder leaves them alone.
+      vscode.workspace.workspaceFolders = [{ uri: { fsPath: subDir } }];
+      invalidateWorkspacePathCache();
+      const nested = makeProvider();
+      await nested.pollPresence(true);
+      assert.strictEqual(nested.presentAgents().length, 0, 'the subfolder\'s own window does not adopt the parent\'s sessions');
+      assert.strictEqual(await sessionBelongsToWorkspace(name), false);
+      vscode.workspace.workspaceFolders = savedFolders;
+      invalidateWorkspacePathCache();
+
+      // Restart keeps the folder.
+      warningAnswer = 'Restart';
+      calls.length = 0;
+      await sub.restart('claude-2');
+      const recreated = calls.find((c) => c.args[0] === 'new-session');
+      assert.ok(recreated, 'restart recreates the session');
+      assert.strictEqual(recreated.args[recreated.args.indexOf('-c') + 1], subDir, 'in the same subfolder');
+      assert.ok(recreated.args.includes('@agentmux_root'));
+
+      // Cleanup lists them as this project's.
+      quickPickItems = null;
+      quickPickAnswer = undefined;
+      await sub.cleanupSessions();
+      assert.ok(quickPickItems.some((item) => item.session === name && /in src\/view/.test(item.description)),
+        'a subfolder session is offered by this project\'s cleanup, with its folder');
+
+      // Killing the tab forgets it.
+      warningAnswer = 'Kill';
+      await sub.kill('claude-2');
+      assert.ok(!sub.hasInstance('claude-2') && !subSessions.has(name));
+    } finally {
+      trackNewSessions = false;
+      subSessions.clear();
+      warningAnswer = savedAnswer;
+      vscode.workspace.workspaceFolders = savedFolders;
+      invalidateWorkspacePathCache();
+    }
+
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    assert.ok(pkg.contributes.commands.some((c) => c.command === 'claudeTmux.newInstanceInFolder'));
+    assert.ok(pkg.contributes.menus['explorer/context'].some((m) => m.command === 'claudeTmux.newInstanceInFolder'),
+      'folders in the Explorer offer it');
+    assert.ok(source.includes("registerCommand('claudeTmux.newInstanceInFolder'") || fs.readFileSync(path.join(root, 'extension.js'), 'utf8').includes("registerCommand('claudeTmux.newInstanceInFolder'"));
   }
 
   console.log('All extension tests passed.');

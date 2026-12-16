@@ -141,6 +141,9 @@ module.exports = {
           agentType: this.instances.get(a)?.agentType || agentTypeOf(a) || a,
           label: this.instanceLabel(a),
           session: this.sessionCache[a]?.name || this.instances.get(a)?.tmuxTarget || '',
+          // Where the agent runs; `subdir` is empty at the workspace root.
+          path: this.instanceCwd(a) || '',
+          subdir: this.instanceSubdir(a),
           status: this.agentState[a].status,
           attention: this.agentState[a].attention || null,
           lastTool: this.agentState[a].lastTool || '',
@@ -316,7 +319,7 @@ module.exports = {
     const row = {
       session: this.sessionCache[agent]?.name || this.instances.get(agent)?.tmuxTarget || agent,
       project: cwd ? path.basename(cwd) : 'this workspace',
-      path: cwd || '',
+      path: this.instanceCwd(agent) || '',
       label: this.instanceLabel(agent),
       status: state.status,
     };

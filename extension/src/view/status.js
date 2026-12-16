@@ -51,6 +51,8 @@ module.exports = {
         mark: this.instanceMark(agent),
         accentChannels: accentChannels(this.instanceAccent(agent)),
         session: this.sessionCache[agent]?.name || inst?.tmuxTarget || '',
+        // Where the session runs when that is not the workspace root.
+        subdir: this.instanceSubdir(agent),
         present: state.present,
         status: state.status,
         statusSince: state.statusSince,
@@ -239,7 +241,7 @@ module.exports = {
 
   async snapshotGitBase(agent) {
     try {
-      const cwd = workspaceFolder();
+      const cwd = this.instanceCwd(agent);
       if (!cwd) return;
       const state = this.agentState[agent];
       if (state.gitBaseAt && Date.now() - state.gitBaseAt < 3000) return;
@@ -250,7 +252,7 @@ module.exports = {
 
   async computeGitDelta(agent) {
     try {
-      const cwd = workspaceFolder();
+      const cwd = this.instanceCwd(agent);
       const state = this.agentState[agent];
       if (!cwd || !state.gitBase) return;
       if (state.gitDeltaAt && Date.now() - state.gitDeltaAt < GIT_DELTA_MIN_INTERVAL_MS) return;

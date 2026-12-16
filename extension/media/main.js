@@ -1440,7 +1440,7 @@
       if (subtitleEl && subtitleEl.textContent !== paneTitle) subtitleEl.textContent = paneTitle;
       tab.classList.toggle('has-subtitle', !!paneTitle);
       const peek = attention === 'needs-input' && agentPresence[agent].peek ? `\n\n${agentPresence[agent].peek}` : '';
-      const sessionHint = info.session ? `\ntmux: ${info.session}` : '';
+      const sessionHint = (info.subdir ? `\nfolder: ${info.subdir}` : '') + (info.session ? `\ntmux: ${info.session}` : '');
       const title = (paneTitle ? `${label}\n${paneTitle}` : label) + sessionHint + peek;
       if (tab.title !== title) tab.title = title;
       if (tab.getAttribute('aria-label') !== label) tab.setAttribute('aria-label', label);

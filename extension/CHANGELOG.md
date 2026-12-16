@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- **Agents in a subfolder** (*AgentMux: New Agent in Folder…*, `claudeTmux.newInstanceInFolder`). Start an agent in a folder inside the workspace instead of at its root: right-click a folder in the Explorer, or `＋` → *New agent in folder…*. The tab is named after the folder (`Claude · api`, full relative path in the tooltip) and everything keyed by the agent's working directory follows it: the tmux session and its restarts and resumes, the resume list and transcript telemetry, the per-turn git delta and the handoff's git context (a nested repository reports its own changes), relative paths clicked on its screen, and the handoff/arbiter file channel (`<subfolder>/.claude/agentmux/`, git-ignored). A briefing between agents in different folders says where each one works. `agentmux list` reports each agent's `path` and `subdir`.
+  - **Ownership.** The first tab of each CLI stays the workspace root's; a subfolder session is always an extra instance (`<prefix><folder>__<n>`). It is stamped with the workspace that started it (`@agentmux_root`) in the same tmux call that creates it. AgentMux accepts a session away from the root only with that stamp, so it is found again after a reload, listed by *Clean up* and *Manage* as this project's, never confused with a project nested in the workspace, and not taken over by a window opened directly on the subfolder.
+  - With `claudeTmux.worktrees` on, the agent starts in the same subfolder of its own worktree (the worktree root if the folder is not in it).
+
 ### Internal
 
 - **The extension now lives in `extension/`.** The repository root holds `extension/`, `worker/`, `skill/` and `scripts/`. CI and the release workflow run from `extension/`; packaging passes `--baseContentUrl`/`--baseImagesUrl` so README links still resolve.

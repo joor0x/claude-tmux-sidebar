@@ -3,8 +3,9 @@
 
 const path = require('path');
 const { cfg, workspaceFolder } = require('./config');
-const { normalizedPath, shellQuote, tmuxPaneTarget } = require('./util');
+const { shellQuote, tmuxPaneTarget } = require('./util');
 const { TMUX_PROBE_TIMEOUT_MS, tmux } = require('./tmux');
+const { isWorkspacePath, workspaceRelative } = require('./sessions');
 const { hermesProfileSlug, hermesProfileHome, ensureHermesProfile } = require('./history');
 const {
   BUILTIN_AGENTS, AGENTS, parseInstanceId, agentTypeOf, agentSpec, normalizedWorkspace,
@@ -20,23 +21,27 @@ function remoteControlEnabled(agent) {
   return !!type && Array.isArray(list) && list.includes(type) && !!AGENTS[type]?.remoteControl;
 }
 
-// What the session is called on the phone: the project, then which tab.
-function remoteControlName(agent) {
+// What the session is called on the phone: the project (and the subfolder the
+// session runs in, when it is not the root), then which tab.
+function remoteControlName(agent, cwd = '') {
   const inst = parseInstanceId(agent);
   const spec = agentSpec(agent);
   const folder = workspaceFolder();
   const tab = `${spec?.label || agent}${inst?.instanceNum > 1 ? ` ${inst.instanceNum}` : ''}`;
-  return folder ? `${path.basename(folder)} · ${tab}` : tab;
+  if (!folder) return tab;
+  const sub = cwd ? workspaceRelative(cwd, folder) : '';
+  return `${path.basename(folder)}${sub ? '/' + sub : ''} · ${tab}`;
 }
 
-function launchArgs(agent) {
+// `cwd` is the folder the session runs in when that is not the workspace root.
+function launchArgs(agent, cwd = '') {
   const spec = agentSpec(agent);
   if (!spec) return '';
   // Agents whose args need composition (hook/plugin wiring) carry a launcher
   // in the registry; everyone else is the plain argsSetting.
   const args = spec.launchArgs ? spec.launchArgs() : (cfg().get(spec.argsSetting) || '').trim();
   if (!remoteControlEnabled(agent) || /(?:^|\s)--remote-control(?:[\s=]|$)/.test(args)) return args;
-  const flag = spec.remoteControl(remoteControlName(agent));
+  const flag = spec.remoteControl(remoteControlName(agent, cwd));
   return args ? `${args} ${flag}` : flag;
 }
 
@@ -101,7 +106,7 @@ function isShellCommand(command) {
 async function agentSessionInfo(agent, name) {
   const result = await tmux([
     'display-message', '-p', '-t', tmuxPaneTarget(name),
-    '#{session_path}\t#{@claude_tmux_agent}\t#{@claude_tmux_running}\t#{pane_current_command}\t#{session_created}\t#{@claude_tmux_generation}\t#{@agentmux_state}\t#{@agentmux_tool}\t#{@agentmux_session_id}\t#{pane_pid}\t#{pid}\t#{pane_in_mode}\t#{pane_mode}\t#{pane_title}',
+    '#{session_path}\t#{@claude_tmux_agent}\t#{@claude_tmux_running}\t#{pane_current_command}\t#{session_created}\t#{@claude_tmux_generation}\t#{@agentmux_state}\t#{@agentmux_tool}\t#{@agentmux_session_id}\t#{pane_pid}\t#{pid}\t#{pane_in_mode}\t#{pane_mode}\t#{@agentmux_root}\t#{pane_title}',
   ], TMUX_PROBE_TIMEOUT_MS);
   // Timed out or transport-dead is "unknown", never "absent": callers on the
   // live path (tick, presence, input) must skip the cycle rather than tear
@@ -111,9 +116,9 @@ async function agentSessionInfo(agent, name) {
   const fields = result.out.replace(/\r?\n$/, '').split('\t');
   const [sessionPath, marker, running, command = '', created = '', generation = '',
     hookState = '', hookTool = '', hookSessionId = '', panePid = '', serverPid = '',
-    inModeFlag = '', modeName = ''] = fields;
+    inModeFlag = '', modeName = '', rootStamp = ''] = fields;
   // The title is last so a tab inside it cannot shift any other field.
-  const title = fields.slice(13).join('\t');
+  const title = fields.slice(14).join('\t');
   // A pane sitting in copy mode (someone scrolled it from an attached
   // terminal, then walked away) swallows every key send-keys delivers while
   // capture-pane still shows the ordinary screen underneath. Surfacing the
@@ -125,7 +130,7 @@ async function agentSessionInfo(agent, name) {
   // pair distinguishes "this is the same pane I validated" from "a pane that
   // reuses its name after a recreate or a tmux server restart". session_created
   // alone cannot: it has one-second resolution.
-  const base = { shell, command, created, generation, hookState, hookTool, hookSessionId, panePid, serverPid, title, paneMode };
+  const base = { shell, command, created, generation, hookState, hookTool, hookSessionId, panePid, serverPid, title, paneMode, sessionPath };
   // Free mode: the user named this session explicitly, so mirroring it is the
   // whole point and it is not bound to the workspace root the way a managed
   // session is. Whatever runs in it — agent or plain shell — is ready to
@@ -136,11 +141,7 @@ async function agentSessionInfo(agent, name) {
   const agentType = agentTypeOf(agent) || agent;
   if (!sessionPath) return { exists: false, ready: false };
   if (AGENTS[agentType]?.attachSession) return { exists: true, ready: true, ...base };
-  const normSessionPath = normalizedPath(sessionPath);
-  const normWorkspace = normalizedWorkspace();
-  const inWorkspace = normSessionPath === normWorkspace
-    || !!(normSessionPath && normWorkspace && normSessionPath.startsWith(normWorkspace + '/.agentmux/worktrees/'));
-  if (!inWorkspace) return { exists: false, ready: false };
+  if (!isWorkspacePath(sessionPath, normalizedWorkspace(), rootStamp.trim())) return { exists: false, ready: false };
   if (marker === agent || marker === agentType) {
     if (running === 'starting' && !shell) {
       await tmux(['set-option', '-p', '-t', tmuxPaneTarget(name), '@claude_tmux_running', '1']);

@@ -21,33 +21,62 @@ module.exports = {
   // The agents' only coordination medium is the workspace .claude directory:
   // briefings, deliveries, ACKs and arbiter answers travel as files there, with
   // the pane-scrape block as automatic fallback for write-restricted agents.
-  channelFile(name) {
+  //
+  // The prompts name the channel by a RELATIVE path, and an agent resolves that
+  // against the folder it runs in. So each file lives in the channel of the
+  // agent that writes or reads it: the workspace root's for most, the
+  // subfolder's own .claude/agentmux for a session started in a subfolder
+  // (which, besides, may not be allowed to write above its own folder).
+  channelDir(agent) {
+    const cwd = (agent && this.instanceCwd(agent)) || workspaceFolder();
+    return cwd ? path.join(cwd, '.claude', 'agentmux') : null;
+  },
+
+  channelFile(name, agent) {
     if (cfg().get('fileChannel') === false) return null;
-    const cwd = workspaceFolder();
-    return cwd ? path.join(cwd, '.claude', 'agentmux', name) : null;
+    const dir = this.channelDir(agent);
+    return dir ? path.join(dir, name) : null;
+  },
+
+  // Create an agent's channel directory, git-ignored like the root one.
+  ensureChannelDir(agent) {
+    const dir = this.channelDir(agent);
+    if (!dir) return null;
+    fs.mkdirSync(dir, { recursive: true });
+    const ignore = path.join(dir, '.gitignore');
+    if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n');
+    return dir;
+  },
+
+  // Every channel directory in use: the root's and each subfolder session's.
+  channelDirs() {
+    const dirs = new Set();
+    for (const agent of [null, ...this.instanceIds()]) {
+      const dir = this.channelDir(agent);
+      if (dir) dirs.add(dir);
+    }
+    return [...dirs];
   },
 
   cleanupChannel(id) {
-    const cwd = workspaceFolder();
-    if (!cwd || !id) return;
+    if (!workspaceFolder() || !id) return;
     const names = [`draft-${id}.md`, `handoff-${id}.md`, `ack-${id}`,
       ...this.instanceIds().map((agent) => `answer-${id}-${agent}.md`)];
-    for (const name of names) {
-      fs.promises.unlink(path.join(cwd, '.claude', 'agentmux', name)).catch(() => {});
+    for (const dir of this.channelDirs()) {
+      for (const name of names) fs.promises.unlink(path.join(dir, name)).catch(() => {});
     }
   },
 
   sweepChannel() {
     try {
-      const cwd = workspaceFolder();
-      if (!cwd) return;
-      const dir = path.join(cwd, '.claude', 'agentmux');
-      if (!fs.existsSync(dir)) return;
       const cutoff = Date.now() - 24 * 3600 * 1000;
-      for (const f of fs.readdirSync(dir)) {
-        if (!/^(draft-|handoff-|ack-|answer-|paste-)/.test(f)) continue;
-        const full = path.join(dir, f);
-        try { if (fs.statSync(full).mtimeMs < cutoff) fs.unlinkSync(full); } catch { /* raced */ }
+      for (const dir of this.channelDirs()) {
+        if (!fs.existsSync(dir)) continue;
+        for (const f of fs.readdirSync(dir)) {
+          if (!/^(draft-|handoff-|ack-|answer-|paste-)/.test(f)) continue;
+          const full = path.join(dir, f);
+          try { if (fs.statSync(full).mtimeMs < cutoff) fs.unlinkSync(full); } catch { /* raced */ }
+        }
       }
     } catch { /* best-effort */ }
   },
@@ -216,8 +245,13 @@ module.exports = {
     const sourceName = this.cachedReadySession(source, cwd) || await this.sessionNameForInstance(source);
     transaction.phase = 'drafting';
     this.postAgents();
-    const draftFile = this.channelFile(`draft-${id}.md`);
-    if (draftFile) fs.promises.unlink(draftFile).catch(() => {});
+    const draftFile = this.channelFile(`draft-${id}.md`, source);
+    if (draftFile) {
+      // Git-ignored before the agent writes into it (a subfolder session's
+      // channel does not exist until its first handoff).
+      try { this.ensureChannelDir(source); } catch { /* the agent creates it, or falls back to the pane */ }
+      fs.promises.unlink(draftFile).catch(() => {});
+    }
     const prompt = (transaction.findings ? findingsPrompt : sourceHandoffPrompt)(
       source, target, id, transaction.details, sourceLabel, targetLabel
     );
@@ -256,14 +290,17 @@ module.exports = {
     }
 
     const diffChars = Math.max(0, Math.min(60000, cfg().get('handoffDiffChars') ?? 6000));
+    // The repository as the SOURCE agent sees it: in a subfolder session that
+    // may be a different (nested) repository than the workspace root's.
+    const gitCwd = this.instanceCwd(source) || cwd;
     const [branch, head, status, diff, staged, log, hunks] = await Promise.all([
-      runFile('git', ['branch', '--show-current'], cwd),
-      runFile('git', ['rev-parse', '--short', 'HEAD'], cwd),
-      runFile('git', ['status', '--short'], cwd),
-      runFile('git', ['diff', '--stat'], cwd),
-      runFile('git', ['diff', '--cached', '--stat'], cwd),
-      runFile('git', ['log', '--oneline', '-n', '10'], cwd),
-      diffChars ? runFile('git', ['diff', '--unified=1'], cwd) : Promise.resolve({ ok: false, out: '' }),
+      runFile('git', ['branch', '--show-current'], gitCwd),
+      runFile('git', ['rev-parse', '--short', 'HEAD'], gitCwd),
+      runFile('git', ['status', '--short'], gitCwd),
+      runFile('git', ['diff', '--stat'], gitCwd),
+      runFile('git', ['diff', '--cached', '--stat'], gitCwd),
+      runFile('git', ['log', '--oneline', '-n', '10'], gitCwd),
+      diffChars ? runFile('git', ['diff', '--unified=1'], gitCwd) : Promise.resolve({ ok: false, out: '' }),
     ]);
     if (this.handoff !== transaction) return;
     transaction.phase = 'review';
@@ -276,7 +313,9 @@ module.exports = {
     const todoFile = String(cfg().get('handoffTodoFile') ?? 'tasks/todo.md').trim();
     let todoText = '';
     if (todoFile && !todoFile.includes('..')) {
-      try { todoText = fs.readFileSync(path.join(cwd, todoFile), 'utf8').slice(0, 2000).trim(); } catch { /* absent */ }
+      for (const base of [...new Set([gitCwd, cwd])]) {
+        try { todoText = fs.readFileSync(path.join(base, todoFile), 'utf8').slice(0, 2000).trim(); break; } catch { /* absent */ }
+      }
     }
     const resumePointers = [];
     for (const agent of this.instanceIds()) {
@@ -319,7 +358,7 @@ module.exports = {
     return this.waitForMarkedBlock({
       prefix: 'HANDOFF',
       id: transaction.id,
-      file: this.channelFile(`draft-${transaction.id}.md`),
+      file: this.channelFile(`draft-${transaction.id}.md`, transaction.source),
       paneName: sourceName,
       timeoutMs,
       active: () => this.handoff === transaction && transaction.phase === 'drafting',
@@ -339,9 +378,17 @@ module.exports = {
     }[mode];
     const srcLabel = this.instanceLabel(transaction.source);
     const dstLabel = this.instanceLabel(transaction.target);
+    // Two agents in different folders read every relative path differently, so
+    // the briefing says where its author was standing.
+    const srcCwd = this.instanceCwd(transaction.source);
+    const dstCwd = this.instanceCwd(transaction.target);
+    const folders = srcCwd && dstCwd && srcCwd !== dstCwd
+      ? [`${srcLabel} works in ${srcCwd}; you work in ${dstCwd}. Paths and git output in this briefing are relative to ${srcLabel}'s folder.`]
+      : [];
     return [
       `Handoff from ${srcLabel} to ${dstLabel}.`,
       `Transaction ID: ${transaction.id}`,
+      ...folders,
       '',
       `Briefing authored by ${srcLabel} specifically for ${dstLabel}:`,
       transaction.authored,
@@ -418,12 +465,13 @@ module.exports = {
     // Preferred delivery: the briefing goes into the .claude/agentmux channel
     // and only a short pointer is pasted into the TUI — no capture-window or
     // giant-paste limits. Falls back to pasting the full text.
-    const handoffFile = this.channelFile(`handoff-${id}.md`);
+    const handoffFile = this.channelFile(`handoff-${id}.md`, target);
     transaction.usedFile = false;
     if (handoffFile) {
       try {
         this.eventLog.ensureDir();
-        fs.promises.unlink(this.channelFile(`ack-${id}`)).catch(() => {});
+        this.ensureChannelDir(target);
+        fs.promises.unlink(this.channelFile(`ack-${id}`, target)).catch(() => {});
         await fs.promises.writeFile(handoffFile, text);
         transaction.usedFile = true;
       } catch { transaction.usedFile = false; }
@@ -485,7 +533,7 @@ module.exports = {
   async waitForHandoffAck(transaction, timeoutMs) {
     const marker = `HANDOFF_ACK:${transaction.ackToken}`;
     const deadline = Date.now() + timeoutMs;
-    const ackFile = transaction.usedFile ? this.channelFile(`ack-${transaction.id}`) : null;
+    const ackFile = transaction.usedFile ? this.channelFile(`ack-${transaction.id}`, transaction.target) : null;
     while (Date.now() < deadline && this.handoff === transaction && transaction.phase === 'awaitingAck') {
       let acknowledged = false;
       if (ackFile) {

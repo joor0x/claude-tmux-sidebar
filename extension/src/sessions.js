@@ -62,12 +62,55 @@ function pathHash(cwd) {
   return crypto.createHash('sha256').update(normalizedPath(cwd)).digest('hex').slice(0, 8);
 }
 
-function isWorkspacePath(sessionPath, cwd) {
+// Does a tmux session rooted at `sessionPath` belong to the workspace `cwd`?
+//
+// Unstamped (the common case): only when it sits exactly on the workspace root,
+// or in one of its AgentMux worktrees.
+//
+// A session started in a SUBFOLDER carries @agentmux_root, the workspace that
+// launched it. The stamp decides ownership on its own terms: such a session
+// belongs to that workspace and to no other — not even to a window opened
+// directly on the subfolder, whose root its path happens to equal. Without the
+// stamp a subfolder path proves nothing (it may be another project nested in
+// this one), so it is never claimed.
+function isWorkspacePath(sessionPath, cwd, rootStamp = '') {
   if (!sessionPath || !cwd) return false;
   const normOwner = normalizedPath(sessionPath);
   const normCwd = normalizedPath(cwd);
-  return normOwner === normCwd
-    || !!(normOwner && normCwd && normOwner.startsWith(normCwd + '/.agentmux/worktrees/'));
+  if (!normOwner || !normCwd) return false;
+  if (rootStamp) {
+    return normalizedPath(rootStamp) === normCwd
+      && (normOwner === normCwd || normOwner.startsWith(normCwd + '/'));
+  }
+  return normOwner === normCwd || normOwner.startsWith(normCwd + '/.agentmux/worktrees/');
+}
+
+// Is `folder` the workspace root itself or a directory inside it?
+function isInsideWorkspace(folder, cwd = workspaceFolder()) {
+  if (!folder || !cwd) return false;
+  const normFolder = normalizedPath(folder);
+  const normCwd = normalizedPath(cwd);
+  return normFolder === normCwd || normFolder.startsWith(normCwd + '/');
+}
+
+// How a session folder reads to a person: relative to the workspace root, with
+// an AgentMux worktree prefix dropped. Empty for the root itself (and for
+// anything outside the workspace).
+function workspaceRelative(folder, cwd = workspaceFolder()) {
+  if (!folder || !cwd) return '';
+  const normFolder = normalizedPath(folder);
+  const normCwd = normalizedPath(cwd);
+  if (normFolder === normCwd || !normFolder.startsWith(normCwd + '/')) return '';
+  return normFolder.slice(normCwd.length + 1).replace(/^\.agentmux\/worktrees\/[^/]+(?:\/|$)/, '');
+}
+
+// One probe for who owns a session: its path and, for a subfolder session, the
+// workspace stamp. Both empty when the session does not exist.
+const OWNER_FORMAT = '#{session_path}\t#{@agentmux_root}';
+function parseOwner(result) {
+  if (!result.ok) return { path: '', root: '' };
+  const [ownerPath = '', root = ''] = result.out.replace(/\r?\n$/, '').split('\t');
+  return { path: ownerPath.trim(), root: root.trim() };
 }
 
 const SHELL_COMMANDS = new Set(['bash', 'zsh', 'sh', 'fish', 'dash', 'ksh', 'tcsh', 'csh', 'nu', 'pwsh', 'login']);
@@ -99,9 +142,9 @@ function parseOtherAgents(out, cwd, exclude = new Set()) {
   const rows = [];
   for (const line of String(out || '').split('\n')) {
     if (!line.trim()) continue;
-    const [name, sessionPath = '', command = '', explicitType = '', state = '', tool = '', label = '', ...rest] = line.split('\t');
+    const [name, sessionPath = '', command = '', explicitType = '', state = '', tool = '', label = '', rootStamp = '', ...rest] = line.split('\t');
     if (!name || name.startsWith('_agentmux_ctl_') || exclude.has(name)) continue;
-    if (cwd && isWorkspacePath(sessionPath, cwd)) continue;
+    if (cwd && isWorkspacePath(sessionPath, cwd, rootStamp.trim())) continue;
     const agentType = foreignAgentType(name, command, explicitType.trim());
     if (!agentType) continue;
     // A stamp outlives the agent that wrote it: once the pane is back at a
@@ -110,7 +153,9 @@ function parseOtherAgents(out, cwd, exclude = new Set()) {
     rows.push({
       session: name,
       path: sessionPath,
-      project: sessionPath ? path.basename(sessionPath) : '(no folder)',
+      // A subfolder session is listed under the project that launched it.
+      project: rootStamp.trim() ? path.basename(rootStamp.trim())
+        : sessionPath ? path.basename(sessionPath) : '(no folder)',
       agentType,
       label: label.trim().slice(0, 24),
       status: !live ? 'exited' : OTHER_AGENT_STATES.has(state) ? state : 'unknown',
@@ -218,36 +263,32 @@ async function sessionName(agent) {
   if (!base) return '';
   // A mirrored session's name is the user's, not ours to disambiguate.
   if (agentSpec(agent)?.attachSession) return base;
-  const found = await tmux(['display-message', '-p', '-t', tmuxPaneTarget(base), '#{session_path}'], TMUX_PROBE_TIMEOUT_MS);
+  const found = await tmux(['display-message', '-p', '-t', tmuxPaneTarget(base), OWNER_FORMAT], TMUX_PROBE_TIMEOUT_MS);
   // tmux 3.4 answers a missing '=name:' target with exit 0 and an EMPTY line
   // rather than an error, so "not ok" is not the only way to say "no such
   // session". Without treating empty as absent, every brand-new session was
   // named <base>-<hash> — the disambiguation for a name another project already
   // owns — even when the plain name was free.
   const hashed = `${base}-${pathHash(cwd)}`;
-  const owner = found.ok ? found.out.trim() : '';
-  if (owner) {
-    return isWorkspacePath(owner, cwd) ? base : hashed;
+  const owner = parseOwner(found);
+  if (owner.path) {
+    return isWorkspacePath(owner.path, cwd, owner.root) ? base : hashed;
   }
   // Nothing holds the plain name. Before claiming it, adopt a hashed session
   // that already belongs to this workspace: on a tmux affected by the bug above
   // every session was named that way, and starting a second one under the clean
   // name would orphan the agent the user is actually running. One extra probe,
   // and only on the path where no agent answers to the plain name anyway.
-  const legacy = await tmux(['display-message', '-p', '-t', tmuxPaneTarget(hashed), '#{session_path}'], TMUX_PROBE_TIMEOUT_MS);
-  const legacyOwner = legacy.ok ? legacy.out.trim() : '';
-  if (legacyOwner && isWorkspacePath(legacyOwner, cwd)) return hashed;
+  const legacy = parseOwner(await tmux(['display-message', '-p', '-t', tmuxPaneTarget(hashed), OWNER_FORMAT], TMUX_PROBE_TIMEOUT_MS));
+  if (legacy.path && isWorkspacePath(legacy.path, cwd, legacy.root)) return hashed;
   return base;
 }
 
 async function sessionBelongsToWorkspace(name) {
   const cwd = workspaceFolder();
   if (!name || !cwd) return false;
-  const found = await tmux(['display-message', '-p', '-t', tmuxPaneTarget(name), '#{session_path}']);
-  if (!found.ok) return false;
-  const p = normalizedPath(found.out.trim());
-  const normCwd = normalizedPath(cwd);
-  return p === normCwd || !!(p && normCwd && p.startsWith(normCwd + '/.agentmux/worktrees/'));
+  const owner = parseOwner(await tmux(['display-message', '-p', '-t', tmuxPaneTarget(name), OWNER_FORMAT]));
+  return isWorkspacePath(owner.path, cwd, owner.root);
 }
 
 // What an IPC/MCP `--until` word means in terms of internal statuses. The CLI
@@ -263,7 +304,7 @@ function ipcWaitTargets(until) {
 
 module.exports = {
   formatTerminalPath, uriToHostPath, baseSessionName, baseSessionNameForInstance, pathHash,
-  isWorkspacePath, SHELL_COMMANDS, OTHER_AGENT_STATES, AGENT_PICK_ICONS, parseOtherAgents,
+  isWorkspacePath, isInsideWorkspace, workspaceRelative, SHELL_COMMANDS, OTHER_AGENT_STATES, AGENT_PICK_ICONS, parseOtherAgents,
   crossMessageHeader, summarizeOtherAgents, matchSessionToAgentType, sessionName,
   sessionBelongsToWorkspace, ipcWaitTargets,
 };
