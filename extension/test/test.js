@@ -3701,6 +3701,109 @@ async function run() {
     assert.match(css, /#overlay\s*\{[^}]*overflow-y:\s*auto/, 'overlay container scrolls in short bottom panels');
   }
 
+  // ---- agent-bus: optional cloud message bus -------------------------------------
+  // Self-contained by design: with no config it must stay silent, and the only
+  // way it reaches an agent is the same guarded send the side bar uses.
+  {
+    const {
+      readBusConfig, busInbox, busOutbox, busInjectionText, busSendCommand, busCheckInboxCommand, setBusFetch,
+    } = internals;
+    // Values come from the extension's vm context, so compare by shape, not prototype.
+    const busSame = (actual, expected, message) => assert.strictEqual(JSON.stringify(actual), JSON.stringify(expected), message);
+    const busDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-bus-'));
+    const busFile = path.join(busDir, 'config.json');
+    const savedEnv = { url: process.env.AGENT_BUS_URL, token: process.env.AGENT_BUS_TOKEN, xdg: process.env.XDG_CONFIG_HOME };
+    delete process.env.AGENT_BUS_URL;
+    delete process.env.AGENT_BUS_TOKEN;
+    process.env.XDG_CONFIG_HOME = path.join(busDir, 'xdg');
+    const savedPick = vscode.window.showQuickPick;
+    const savedInput = vscode.window.showInputBox;
+    try {
+      assert.strictEqual(readBusConfig(busFile), null, 'no config file means the bus is off, not an error');
+      busSame(await busSendCommand(), { ok: false, reason: 'not-configured' });
+      busSame(await busCheckInboxCommand(makeProvider()), { ok: false, reason: 'not-configured' });
+      fs.writeFileSync(busFile, '{not json');
+      assert.strictEqual(readBusConfig(busFile), null, 'a broken config file is also just "off"');
+      fs.writeFileSync(busFile, JSON.stringify({ url: 'http://bus.example.com', token: 't' }));
+      assert.strictEqual(readBusConfig(busFile), null, 'the token is never sent over plain http');
+      fs.writeFileSync(busFile, JSON.stringify({ url: 'https://bus.example.com/', token: 't' }));
+      busSame(readBusConfig(busFile), { url: 'https://bus.example.com', token: 't', sender: 'human' });
+
+      const calls = [];
+      const inbox = {
+        claude: [{ id: 'b', summary: 'second', sender: 'duet', target: 'claude', created_at: '2026-01-02' },
+          { id: 'any1', summary: 'for anyone', sender: 'dots', target: 'any', created_at: '2026-01-03' }],
+        codex: [{ id: 'any1', summary: 'for anyone', sender: 'dots', target: 'any', created_at: '2026-01-03' }],
+        agy: [{ id: 'a', summary: 'first\nwith "quotes"', sender: 'duet', target: 'agy', created_at: '2026-01-01' },
+          { id: 'any1', summary: 'for anyone', sender: 'dots', target: 'any', created_at: '2026-01-03' }],
+      };
+      setBusFetch(async (url, init) => {
+        calls.push({ url, init });
+        const target = /target=(\w+)/.exec(url)?.[1];
+        const body = init.method === 'POST' ? { id: 'new1' } : { messages: inbox[target] || [] };
+        return { ok: true, status: 200, json: async () => body };
+      });
+      const config = readBusConfig(busFile);
+      const merged = await busInbox(config);
+      busSame(merged.map((m) => m.id), ['a', 'b', 'any1'], 'inboxes are merged, deduplicated and oldest first');
+      assert.ok(calls.every((c) => c.url.includes('claim=false')), 'looking at the inbox never claims');
+      assert.ok(calls.every((c) => c.init.headers.Authorization === 'Bearer t'), 'every request carries the bearer token');
+      calls.length = 0;
+      await busOutbox(config, { target: 'duet', summary: 'hi', payload: { body: 'x' } });
+      assert.strictEqual(calls[0].url, 'https://bus.example.com/outbox');
+      busSame(JSON.parse(calls[0].init.body), { sender: 'human', target: 'duet', summary: 'hi', payload: { body: 'x' } });
+
+      assert.strictEqual(busInjectionText(inbox.agy[0]),
+        'Usa el skill agent-bus para reclamar y procesar el mensaje a: "first with \'quotes\'"',
+        'a summary is typed as ONE line: a newline would submit half a prompt');
+
+      // The command hands the picked message to the picked running session
+      // through sendToAgent, and to nothing that is not running.
+      fs.mkdirSync(path.join(busDir, 'xdg', 'agent-bus'), { recursive: true });
+      fs.copyFileSync(busFile, path.join(busDir, 'xdg', 'agent-bus', 'config.json'));
+      const busProvider = makeProvider();
+      const sent = [];
+      busProvider.sendToAgent = async (args) => { sent.push(args); return { ok: true, agent: args.agent }; };
+      const picks = [];
+      vscode.window.showQuickPick = async (items) => { picks.push(items); return items[0]; };
+      const none = await busCheckInboxCommand(busProvider);
+      assert.strictEqual(none.reason, 'not-running', 'with no running agent the message stays in the inbox');
+      assert.strictEqual(sent.length, 0);
+      busProvider.agentState.claude.present = true;
+      busProvider.agentState.antigravity.present = true;
+      picks.length = 0;
+      const handed = await busCheckInboxCommand(busProvider);
+      assert.strictEqual(picks[1][0].id, 'antigravity', 'the agent the message is addressed to is offered first');
+      busSame(picks[1].map((p) => p.id), ['antigravity', 'claude'], 'only running local agents are offered');
+      assert.strictEqual(handed.ok, true);
+      busSame(sent, [{ agent: 'antigravity', text: busInjectionText(inbox.agy[0]) }]);
+
+      // Send to Cloud: destination picker, then the message.
+      vscode.window.showQuickPick = async (items) => { picks.push(items); return 'dots'; };
+      vscode.window.showInputBox = async () => 'please review';
+      calls.length = 0;
+      picks.length = 0;
+      const out = await busSendCommand();
+      busSame(picks[0], ['duet', 'dots'], 'the cloud agents are the only destinations');
+      busSame(out, { ok: true, id: 'new1', target: 'dots' });
+      const posted = JSON.parse(calls[0].init.body);
+      assert.strictEqual(posted.target, 'dots');
+      assert.strictEqual(posted.summary, 'please review');
+
+      const busPkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+      const busCommands = busPkg.contributes.commands.map((c) => c.command);
+      assert.ok(busCommands.includes('agentmux.busSend') && busCommands.includes('agentmux.busCheckInbox'));
+    } finally {
+      setBusFetch(null);
+      vscode.window.showQuickPick = savedPick;
+      vscode.window.showInputBox = savedInput;
+      for (const [key, name] of [['url', 'AGENT_BUS_URL'], ['token', 'AGENT_BUS_TOKEN'], ['xdg', 'XDG_CONFIG_HOME']]) {
+        if (savedEnv[key] === undefined) delete process.env[name]; else process.env[name] = savedEnv[key];
+      }
+      fs.rmSync(busDir, { recursive: true, force: true });
+    }
+  }
+
   {
     // ---- sessions in a subfolder of the workspace -----------------------------
     const { isWorkspacePath, isInsideWorkspace, workspaceRelative, sessionBelongsToWorkspace, invalidateWorkspacePathCache } = internals;

@@ -1,0 +1,15 @@
+name = "agent-bus"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+# Create the database once, then paste its id here:
+#   npx wrangler d1 create agent-bus
+#   npx wrangler d1 execute agent-bus --remote --file=schema.sql
+[[d1_databases]]
+binding = "DB"
+database_name = "agent-bus"
+database_id = "e4101d96-1b18-480c-b9a7-78689542f1b4"
+
+# The shared secret is NOT kept here. Set it with:
+#   npx wrangler secret put AGENT_BUS_TOKEN
+# For `wrangler dev`, put AGENT_BUS_TOKEN=... in .dev.vars (git-ignored).

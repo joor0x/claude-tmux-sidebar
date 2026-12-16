@@ -8,6 +8,7 @@ const {
   customAgentsChanged, invalidateWorkspacePathCache,
 } = require('./src/agents');
 const { ClaudeTmuxView } = require('./src/view/index');
+const { registerAgentBus } = require('./src/agentBus');
 
 // ---- activation ------------------------------------------------------------
 
@@ -132,6 +133,8 @@ function activate(context) {
       provider.tick(true);
     }),
   );
+  // Optional and self-contained: does nothing without ~/.config/agent-bus/config.json.
+  try { registerAgentBus(context, provider); } catch (error) { console.error('AgentMux: agent-bus disabled:', error); }
 }
 
 function deactivate() {

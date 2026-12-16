@@ -4,3 +4,8 @@ node_modules/
 .claude/agentmux/
 *.sock
 
+
+# agent-bus
+.wrangler/
+.dev.vars
+__pycache__/

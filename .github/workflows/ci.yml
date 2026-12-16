@@ -31,6 +31,22 @@ jobs:
       - run: npm ci
       - run: npm run check
 
+  agent-bus:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - run: npm ci
+        working-directory: worker
+      - run: npm run check
+        working-directory: worker
+      - run: python3 -m py_compile skill/scripts/bus.py
+      - run: bash -n scripts/install.sh
+
   package:
     needs: check
     runs-on: ubuntu-latest

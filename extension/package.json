@@ -270,6 +270,18 @@
         "command": "claudeTmux.removeWorktree",
         "title": "Remove active agent Git worktree",
         "category": "AgentMux"
+      },
+      {
+        "command": "agentmux.busSend",
+        "title": "Send to Cloud (agent-bus)…",
+        "category": "AgentMux",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "agentmux.busCheckInbox",
+        "title": "Check agent-bus inbox…",
+        "category": "AgentMux",
+        "icon": "$(inbox)"
       }
     ],
     "menus": {
