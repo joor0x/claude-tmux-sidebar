@@ -5,12 +5,16 @@
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 
 const vscode = require('vscode');
+const fs = require('fs');
 const { cfg, workspaceFolder } = require('../config');
+const { tmuxSessionTarget, fmtDurationShort } = require('../util');
 const { TMUX_PROBE_TIMEOUT_MS, tmux } = require('../tmux');
 const {
   validSessionName, writeMirrorStore, mirroredAgentEntries, freeAgentId, mirroredSessionNames,
 } = require('../agents');
-const { AGENT_PICK_ICONS, parseOtherAgents, summarizeOtherAgents } = require('../sessions');
+const {
+  AGENT_PICK_ICONS, parseOtherAgents, summarizeOtherAgents, HOST_SESSIONS_FORMAT, parseHostSessions,
+} = require('../sessions');
 
 // ---- agents in other workspaces -------------------------------------------
 // The tmux server is shared by every project on the machine, and the state
@@ -123,7 +127,7 @@ module.exports = {
     }
     const items = this.otherAgentItems(others);
     const picked = await vscode.window.showQuickPick(items, {
-      placeHolder: 'Agents in other workspaces (read-only list)',
+      placeHolder: 'Agents in other workspaces — select one to mirror, open or kill',
       matchOnDescription: true,
       matchOnDetail: true,
     });
@@ -140,9 +144,13 @@ module.exports = {
         project = row.project;
         items.push({ label: project, kind: vscode.QuickPickItemKind?.Separator ?? -1 });
       }
+      const folderMissing = Boolean(row.path && !fs.existsSync(row.path));
       items.push({
         label: `${AGENT_PICK_ICONS[row.status] || AGENT_PICK_ICONS.unknown} ${row.label || row.agentType}${row.title ? ` — ${row.title}` : ''}`,
-        description: row.status + (row.lastTool ? ` · ${row.lastTool}` : ''),
+        description: [
+          row.status + (row.lastTool ? ` · ${row.lastTool}` : ''),
+          folderMissing ? 'folder gone' : '',
+        ].filter(Boolean).join(' · '),
         detail: `${row.session} · ${row.path}`,
         row,
       });
@@ -150,19 +158,268 @@ module.exports = {
     return items;
   },
 
-  // A foreign agent cannot become the active tab directly: it is either
-  // mirrored here or its own window is opened.
+  // A foreign agent cannot become the active tab directly: it can be mirrored
+  // here, opened in its own window (if the folder still exists), or killed
+  // after explicit confirmation.
   async otherAgentActions(row) {
+    const folderExists = Boolean(row.path && fs.existsSync(row.path));
     const actions = [{ label: '$(mirror) Mirror in this side bar', description: 'free mode — never restarted or cleaned up from here', action: 'mirror' }];
-    if (row.path) actions.push({ label: '$(folder-opened) Open its folder in a new window', description: row.path, action: 'open' });
+    if (folderExists) actions.push({ label: '$(folder-opened) Open its folder in a new window', description: row.path, action: 'open' });
+    actions.push({
+      label: '$(trash) Kill tmux session',
+      description: row.status === 'exited'
+        ? 'agent already exited (idle shell)'
+        : 'stops whatever is running in this session',
+      action: 'kill',
+    });
     const action = await vscode.window.showQuickPick(actions, { placeHolder: `${row.session} — ${row.status}` });
     if (!action) return;
     if (action.action === 'mirror') return this.mirrorSession(row.session, `${row.project}/${row.label || row.agentType}`);
+    if (action.action === 'kill') {
+      return this.killHostSessions([{
+        session: row.session,
+        project: row.project,
+        isAgentMux: true,
+        attached: false,
+        status: row.status,
+      }]);
+    }
     // Re-root the current workspace URI so the folder opens on the same host
     // (Remote-SSH, WSL) the tmux server — and therefore the path — lives on.
     const base = vscode.workspace.workspaceFolders?.[0]?.uri;
     const uri = base ? base.with({ path: row.path }) : vscode.Uri.file(row.path);
     return vscode.commands.executeCommand('vscode.openFolder', uri, { forceNewWindow: true });
+  },
+
+  // ---- host-wide tmux session manager -----------------------------------------
+  // Lists EVERY session on the tmux server this window talks to (local or
+  // remote host), grouped by workspace / active other agents / exited or
+  // orphaned / external sessions. Inspection is read-only; killing always goes
+  // through an explicit modal confirmation naming the sessions.
+  async manageHostSessions() {
+    const listed = await tmux(['list-sessions', '-F', HOST_SESSIONS_FORMAT], TMUX_PROBE_TIMEOUT_MS);
+    if (!listed.ok) {
+      vscode.window.showInformationMessage('No tmux server is running on this host.');
+      return;
+    }
+    const liveSessions = new Set();
+    const instanceBySession = new Map();
+    for (const agent of this.instanceIds()) {
+      const name = await this.sessionNameForInstance(agent);
+      if (!name) continue;
+      if (!instanceBySession.has(name)) instanceBySession.set(name, agent);
+      if (this.agentState[agent]?.present) liveSessions.add(name);
+    }
+    const rows = parseHostSessions(listed.out, workspaceFolder() || '', {
+      liveSessions,
+      mirroredSessions: mirroredSessionNames(),
+    });
+    if (!rows.length) {
+      vscode.window.showInformationMessage('No tmux sessions are running on this host.');
+      return;
+    }
+    const items = this.hostSessionItems(rows);
+    const picked = await vscode.window.showQuickPick(items, {
+      placeHolder: `All tmux sessions on this host (${rows.length}) — select one to inspect/act, or bulk kill`,
+      matchOnDescription: true,
+      matchOnDetail: true,
+    });
+    if (!picked) return;
+    if (picked.bulk === 'cleanup') {
+      const candidates = rows.filter((r) => r.cleanupCandidate);
+      return this.killHostSessionsPick(candidates, instanceBySession, {
+        placeHolder: 'Select exited / orphaned AgentMux sessions to kill',
+        preselect: true,
+      });
+    }
+    if (picked.bulk === 'multi') {
+      return this.killHostSessionsPick(rows, instanceBySession, {
+        placeHolder: 'Select tmux sessions on this host to kill',
+        preselect: false,
+      });
+    }
+    if (picked.row) {
+      return this.hostSessionActions(picked.row, instanceBySession.get(picked.row.session) || null, instanceBySession);
+    }
+  },
+
+  hostSessionRowItem(row, picked = false) {
+    const icon = row.isControlStale ? '$(warning)'
+      : row.status === 'live' ? '$(terminal)'
+      : row.status === 'mirrored' ? '$(mirror)'
+      : row.status === 'orphaned' ? '$(warning)'
+      : row.status === 'exited' ? '$(circle-slash)'
+      : AGENT_PICK_ICONS[row.status] || '$(terminal)';
+    const age = row.createdSec ? fmtDurationShort(Math.max(0, Date.now() - row.createdSec * 1000)) : '?';
+    const statusText = row.isControlStale ? 'stale control client'
+      : row.pathMissing ? 'folder gone'
+      : row.status === 'exited' ? 'exited (shell)'
+      : row.status === 'live' ? 'running here'
+      : row.status === 'mirrored' ? 'mirrored here'
+      : row.status + (row.lastTool ? ` · ${row.lastTool}` : '');
+    const descParts = [
+      statusText,
+      row.subdir ? `in ${row.subdir}` : '',
+      row.attached ? 'attached' : '',
+      !row.isAgentMux ? 'external' : '',
+    ].filter(Boolean);
+    const detailParts = [
+      row.path || '(no folder)',
+      row.command || '?',
+      `${row.windows} window(s)`,
+      `up ${age}`,
+    ];
+    return {
+      label: `${icon} ${row.session}${row.label ? ` (${row.label})` : ''}`,
+      description: descParts.join(' · '),
+      detail: detailParts.join(' · '),
+      row,
+      session: row.session,
+      picked,
+    };
+  },
+
+  hostSessionItems(rows) {
+    const items = [];
+    const cleanupCandidates = rows.filter((r) => r.cleanupCandidate);
+    if (cleanupCandidates.length) {
+      items.push({
+        label: `$(clear-all) Clean up ${cleanupCandidates.length} exited / orphaned AgentMux session(s)…`,
+        description: 'review and kill detached leftover sessions across this host',
+        bulk: 'cleanup',
+      });
+    }
+    items.push({
+      label: '$(trash) Select multiple sessions to kill…',
+      description: `pick from all ${rows.length} tmux session(s) on this host`,
+      bulk: 'multi',
+    });
+    const groupTitles = {
+      workspace: 'This workspace',
+      'other-agents': 'Other workspaces (active agents)',
+      orphaned: 'Exited / Orphaned',
+      external: 'Other tmux sessions',
+    };
+    let lastGroup = null;
+    for (const row of rows) {
+      if (row.group !== lastGroup) {
+        lastGroup = row.group;
+        items.push({
+          label: groupTitles[row.group] || row.group,
+          kind: vscode.QuickPickItemKind?.Separator ?? -1,
+        });
+      }
+      items.push(this.hostSessionRowItem(row, false));
+    }
+    return items;
+  },
+
+  async hostSessionActions(row, instanceId, instanceBySession) {
+    const actions = [];
+    if (instanceId && (row.isLiveHere || row.isMirrored)) {
+      actions.push({ label: '$(eye) Switch to tab', description: `focus ${this.instanceLabel(instanceId)} in AgentMux`, action: 'focus' });
+    }
+    if (!row.isLiveHere && !row.isMirrored && !row.isControlStale && validSessionName(row.session)) {
+      actions.push({ label: '$(mirror) Mirror in this side bar', description: 'free mode — never restarted or cleaned up from here', action: 'mirror' });
+    }
+    const targetFolder = row.root || row.path;
+    if (!row.inWorkspace && targetFolder && !row.pathMissing) {
+      actions.push({ label: '$(folder-opened) Open folder in a new window', description: targetFolder, action: 'open' });
+    }
+    actions.push({
+      label: '$(trash) Kill tmux session',
+      description: row.attached
+        ? 'currently attached — stops everything in this session'
+        : !row.isAgentMux
+          ? 'external session (not created by AgentMux)'
+          : row.status === 'exited' || row.pathMissing || row.isControlStale
+            ? 'leftover / inactive session'
+            : 'stops whatever is running in this session',
+      action: 'kill',
+    });
+    const picked = await vscode.window.showQuickPick(actions, {
+      placeHolder: `${row.session} — ${row.project}${row.command ? ` (${row.command})` : ''}`,
+    });
+    if (!picked) return;
+    if (picked.action === 'focus' && instanceId) {
+      await vscode.commands.executeCommand('claudeTmux.view.focus');
+      this.switchAgent(instanceId);
+      return;
+    }
+    if (picked.action === 'mirror') {
+      const label = row.project && row.project !== '(no folder)'
+        ? `${row.project}/${row.label || row.agentType || row.session}`
+        : row.session;
+      return this.mirrorSession(row.session, label);
+    }
+    if (picked.action === 'open' && targetFolder) {
+      const base = vscode.workspace.workspaceFolders?.[0]?.uri;
+      const uri = base ? base.with({ path: targetFolder }) : vscode.Uri.file(targetFolder);
+      return vscode.commands.executeCommand('vscode.openFolder', uri, { forceNewWindow: true });
+    }
+    if (picked.action === 'kill') {
+      return this.killHostSessions([row], instanceBySession);
+    }
+  },
+
+  async killHostSessionsPick(rows, instanceBySession, { placeHolder, preselect = false } = {}) {
+    if (!rows.length) {
+      vscode.window.showInformationMessage('No matching tmux sessions to kill.');
+      return;
+    }
+    const items = rows.map((r) => this.hostSessionRowItem(r, preselect));
+    const picked = await vscode.window.showQuickPick(items, {
+      canPickMany: true,
+      placeHolder: placeHolder || 'Select tmux sessions to kill',
+      matchOnDescription: true,
+      matchOnDetail: true,
+    });
+    if (!picked || !picked.length) return;
+    return this.killHostSessions(picked.map((p) => p.row).filter(Boolean), instanceBySession);
+  },
+
+  async killHostSessions(rows, instanceBySession = new Map()) {
+    if (!rows.length) return 0;
+    const names = rows.map((r) => r.session);
+    const preview = names.length <= 6
+      ? names.join(', ')
+      : `${names.slice(0, 6).join(', ')} (+${names.length - 6} more)`;
+    const notes = [];
+    if (rows.some((r) => !r.isAgentMux)) notes.push('Includes session(s) not created by AgentMux.');
+    if (rows.some((r) => r.attached)) notes.push('Includes currently attached session(s).');
+    const detail = [preview, ...notes].join('\n');
+    const message = rows.length === 1
+      ? `Kill tmux session "${names[0]}"? Anything running in it will stop.`
+      : `Kill ${rows.length} tmux sessions? Anything running in them will stop.`;
+    const go = await vscode.window.showWarningMessage(message, { modal: true, detail }, 'Kill');
+    if (go !== 'Kill') return 0;
+    let killed = 0;
+    let touchedHere = false;
+    for (const row of rows) {
+      const instId = instanceBySession.get(row.session);
+      const res = instId
+        ? await this.withInputSuspended(instId, () => tmux(['kill-session', '-t', tmuxSessionTarget(row.session)]))
+        : await tmux(['kill-session', '-t', tmuxSessionTarget(row.session)]);
+      if (res.ok) {
+        killed++;
+        if (instId) {
+          this.cleanupInstanceAfterKill(instId);
+          touchedHere = true;
+        }
+      }
+    }
+    if (touchedHere) {
+      this.postAgents();
+      this.pollPresence(true);
+      this.tick(true);
+    }
+    this.pollOtherAgents();
+    vscode.window.showInformationMessage(
+      killed === rows.length
+        ? `Killed ${killed} tmux session(s).`
+        : `Killed ${killed} of ${rows.length} tmux session(s).`
+    );
+    return killed;
   },
 
   // `tmux set-option @agentmux_adopt 1` on a session is a request for a mirror

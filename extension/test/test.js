@@ -28,6 +28,8 @@ let quickPickItems = null;
 let sessionListOutput = null;
 let adoptListOutput = null;
 let othersListOutput = null;
+let hostListOutput = null;
+let sessionAttachMetaOutput = '0\t1\n';
 const subSessions = new Map();
 let trackNewSessions = false;
 let foreignStates = null; // queue of "command\tstate" answers for a foreign pane
@@ -183,6 +185,9 @@ function execFile(command, args, options, callback) {
         : target.includes('codex_') ? 'codex' : 'claude';
       return callback(null, `${workspace}\t${agent}\t1\t${agent}\t1700000000\tgen-a\n`, '');
     }
+    if (format === '#{session_attached}\t#{session_windows}') {
+      return callback(null, sessionAttachMetaOutput, '');
+    }
     return callback(null, '2,3,80,24,1700000000,240,0\n', '');
   }
   if (args[0] === 'list-sessions') {
@@ -191,6 +196,10 @@ function execFile(command, args, options, callback) {
     // into the flag field.
     if (args.some((a) => a.includes('@agentmux_adopt'))) {
       return callback(null, adoptListOutput || '', '');
+    }
+    // Machine-wide host session manager listing.
+    if (hostListOutput != null && args.some((a) => a.includes('#{session_windows}') && a.includes('#{pane_current_command}'))) {
+      return callback(null, hostListOutput, '');
     }
     // Same for the machine-wide roster behind "agents in other workspaces".
     if (args.some((a) => a.includes('#{pane_current_command}'))) {
@@ -255,7 +264,10 @@ const vscode = {
     showInformationMessage: async (...a) => { infoCalls.push(a); return typeof infoAnswer === 'function' ? infoAnswer(...a) : infoAnswer; },
     showErrorMessage: async () => undefined,
     showInputBox: async () => inputBoxAnswer,
-    showQuickPick: async (items) => { quickPickItems = await items; return quickPickAnswer; },
+    showQuickPick: async (items, opts) => {
+      quickPickItems = await items;
+      return typeof quickPickAnswer === 'function' ? quickPickAnswer(quickPickItems, opts) : quickPickAnswer;
+    },
     createOutputChannel: () => ({
       appendLine: (line) => outputLines.push(line),
       show: () => {},
@@ -333,8 +345,8 @@ const {
   limitsFromAgy, limitsFromClaudeOauth, agyWindowMinutes, parseAgyConversationsList,
   agyConversationIdForPanePid, resolveAgyPaneTitle, setAgyProcRoot, claudePromptHasDraft,
   idePickerOptions, readIdeLocks, lockCoversPath, lockMatchesFolders, parseOtherAgents,
-  summarizeOtherAgents, skillPath, agentmuxSkillText, ensureSkill, removeSkill,
-  refreshInstalledSkills, SKILL_MARKER,
+  summarizeOtherAgents, parseHostSessions, HOST_SESSIONS_FORMAT, skillPath, agentmuxSkillText,
+  ensureSkill, removeSkill, refreshInstalledSkills, SKILL_MARKER,
 } = internals;
 
 function makeProvider() {
@@ -4028,6 +4040,175 @@ async function run() {
     assert.ok(pkg.contributes.commands.some((c) => c.command === 'claudeTmux.initProject'));
     assert.ok(fs.readFileSync(path.join(root, 'extension.js'), 'utf8').includes("registerCommand('claudeTmux.initProject'"));
     assert.ok(source.includes('this.offerProjectInit()'), 'starting an agent is what triggers the suggestion');
+  }
+
+  // ---- host-wide tmux session manager, metadata cleanup & killOnExit ----------
+  {
+    const row = (...cols) => cols.join('\t');
+    const existingDirs = new Set([workspace, '/home/u/other-proj', '/home/u/scratch']);
+    const hostListing = [
+      row(`_agentmux_ctl_${process.pid}`, '/', '1700000000', '1', '1', 'tmux', '', '', '', '', '', '', ''),
+      row('_agentmux_ctl_999999', '/', '1700000000', '0', '1', 'tmux', '', '', '', '', '', '', ''),
+      row('tmux_claude_here', workspace, '1700000000', '0', '1', 'claude', 'claude', 'claude', 'working', 'Bash', '', '', 'Here'),
+      row('tmux_codex_other', '/home/u/other-proj', '1700000000', '0', '1', 'codex', 'codex', 'codex', 'working', 'Edit', 'Refactor', '', 'Tab\ttitle'),
+      row('tmux_claude_exited', '/home/u/other-proj', '1700000000', '0', '1', 'bash', 'claude', 'claude', 'done', '', '', '', 'shell'),
+      row('tmux_claude_attached_exit', '/home/u/other-proj', '1700000000', '1', '1', 'zsh', 'claude', 'claude', '', '', '', '', ''),
+      row('tmux_claude_deleted', '/home/u/deleted-proj', '1700000000', '0', '1', 'claude', 'claude', 'claude', 'idle', '', '', '', ''),
+      row('my-dev-server', '/home/u/scratch', '1700000000', '0', '2', 'node', '', '', '', '', '', '', 'vite'),
+    ].join('\n') + '\n';
+
+    const parsed = parseHostSessions(hostListing, workspace, {
+      liveSessions: new Set(['tmux_claude_here']),
+      mirroredSessions: new Set(),
+      pathExists: (p) => existingDirs.has(p),
+      pidAlive: (pid) => pid === process.pid,
+    });
+    const byName = Object.fromEntries(parsed.map((r) => [r.session, r]));
+    assert.strictEqual(byName[`_agentmux_ctl_${process.pid}`], undefined, 'live control client is hidden');
+    assert.strictEqual(byName._agentmux_ctl_999999.group, 'orphaned', 'stale control client is surfaced as orphaned');
+    assert.strictEqual(byName._agentmux_ctl_999999.cleanupCandidate, true);
+    assert.strictEqual(byName.tmux_claude_here.group, 'workspace');
+    assert.strictEqual(byName.tmux_claude_here.status, 'live');
+    assert.strictEqual(byName.tmux_claude_here.cleanupCandidate, false);
+    assert.strictEqual(byName.tmux_codex_other.group, 'other-agents');
+    assert.strictEqual(byName.tmux_codex_other.title, 'Tab\ttitle', 'tabs in pane title stay intact');
+    assert.strictEqual(byName.tmux_codex_other.cleanupCandidate, false);
+    assert.strictEqual(byName.tmux_claude_exited.group, 'orphaned');
+    assert.strictEqual(byName.tmux_claude_exited.status, 'exited');
+    assert.strictEqual(byName.tmux_claude_exited.cleanupCandidate, true);
+    assert.strictEqual(byName.tmux_claude_attached_exit.group, 'orphaned');
+    assert.strictEqual(byName.tmux_claude_attached_exit.cleanupCandidate, false, 'attached session is never a bulk cleanup candidate');
+    assert.strictEqual(byName.tmux_claude_deleted.group, 'orphaned');
+    assert.strictEqual(byName.tmux_claude_deleted.pathMissing, true);
+    assert.strictEqual(byName.tmux_claude_deleted.cleanupCandidate, true);
+    assert.strictEqual(byName['my-dev-server'].group, 'external');
+    assert.strictEqual(byName['my-dev-server'].isAgentMux, false);
+    assert.strictEqual(byName['my-dev-server'].cleanupCandidate, false);
+
+    // Command flow: bulk cleanup & external kill confirmation.
+    const hostProvider = makeProvider();
+    try {
+      hostListOutput = hostListing;
+      quickPickAnswer = undefined;
+      quickPickItems = null;
+      calls.length = 0;
+      await hostProvider.manageHostSessions();
+      assert.ok(HOST_SESSIONS_FORMAT.includes('#{session_windows}'));
+      assert.ok((quickPickItems || []).some((i) => i.bulk === 'cleanup'), 'offers bulk cleanup when exited/orphaned AgentMux sessions exist');
+      assert.ok((quickPickItems || []).some((i) => i.bulk === 'multi'), 'offers multi-select kill');
+      assert.strictEqual(calls.filter((c) => c.args[0] === 'kill-session').length, 0, 'cancelling kills nothing');
+
+      // Bulk cleanup kills only the picked candidates after modal confirmation.
+      let step = 0;
+      quickPickAnswer = (items) => {
+        step++;
+        if (step === 1) return items.find((i) => i.bulk === 'cleanup');
+        return items.filter((i) => i.session === 'tmux_claude_exited' || i.session === 'tmux_claude_deleted');
+      };
+      warningCalls = [];
+      warningAnswer = 'Kill';
+      calls.length = 0;
+      await hostProvider.manageHostSessions();
+      const bulkKilled = calls.filter((c) => c.args[0] === 'kill-session').map((c) => c.args.at(-1)).sort();
+      assert.deepStrictEqual(bulkKilled, ['=tmux_claude_deleted', '=tmux_claude_exited']);
+      assert.strictEqual(warningCalls.length, 1);
+      assert.ok(warningCalls[0][1].detail.includes('tmux_claude_exited'), 'confirmation lists session names');
+
+      // Killing an external session flags that AgentMux did not create it.
+      step = 0;
+      quickPickAnswer = (items) => {
+        step++;
+        if (step === 1) return items.find((i) => i.session === 'my-dev-server');
+        return items.find((i) => i.action === 'kill');
+      };
+      warningCalls = [];
+      warningAnswer = 'Kill';
+      calls.length = 0;
+      await hostProvider.manageHostSessions();
+      assert.deepStrictEqual(calls.filter((c) => c.args[0] === 'kill-session').map((c) => c.args.at(-1)), ['=my-dev-server']);
+      assert.ok(warningCalls[0][1].detail.includes('not created by AgentMux'));
+
+      // otherAgentActions offers Kill tmux session and omits Open folder when missing.
+      quickPickAnswer = (items) => {
+        assert.ok(!items.some((i) => i.action === 'open'), 'missing folder cannot be opened');
+        return items.find((i) => i.action === 'kill');
+      };
+      warningCalls = [];
+      warningAnswer = 'Kill';
+      calls.length = 0;
+      await hostProvider.otherAgentActions({
+        session: 'tmux_claude_deleted',
+        path: '/nonexistent/agentmux-deleted-folder-xyz',
+        project: 'deleted-folder',
+        agentType: 'claude',
+        label: '',
+        status: 'exited',
+      });
+      assert.deepStrictEqual(calls.filter((c) => c.args[0] === 'kill-session').map((c) => c.args.at(-1)), ['=tmux_claude_deleted']);
+
+      // cleanupSessions recognizes renamed/custom-prefix sessions stamped with AgentMux metadata.
+      sessionListOutput = [
+        `renamed_custom_proj\t${workspace}\t1700000000\t0\t1\t\tclaude\t`,
+        `pane_stamped_proj\t${workspace}\t1700000000\t0\t1\t\t\tcodex`,
+        `my-own-work\t${workspace}\t1700000000\t0\t3\t\t\t`,
+      ].join('\n');
+      quickPickAnswer = undefined;
+      quickPickItems = null;
+      await hostProvider.cleanupSessions();
+      const metaOffered = [...(quickPickItems || [])].map((i) => i.session).sort();
+      assert.deepStrictEqual(metaOffered, ['pane_stamped_proj', 'renamed_custom_proj'],
+        'cleanupSessions finds AgentMux-stamped sessions regardless of prefix and still excludes unmarked ones');
+
+      // Stop toast offers "Kill session" when agent exits to an idle shell, and killOnExit respects attached/windows.
+      hostProvider.agentState.claude.present = true;
+      agentInfoOutput = 'claude\t0\tbash\t1700000000\tgen-a\t\t\t\t4242\t999\t0\t\t\t\n';
+      infoCalls.length = 0;
+      infoAnswer = 'Kill session';
+      settings.set('killOnExit', false);
+      calls.length = 0;
+      await hostProvider.pollPresence(true);
+      await new Promise((r) => setTimeout(r, 10));
+      const stopToast = infoCalls.find((c) => /stopped in this workspace/.test(c[0]));
+      assert.ok(stopToast && stopToast.includes('Kill session'), 'stop toast offers Kill session for idle shell');
+      assert.ok(calls.some((c) => c.args[0] === 'kill-session'), 'clicking Kill session kills the stopped session');
+
+      // With killOnExit=true and detached single-window session -> auto-kills without needing a click.
+      hostProvider.agentState.claude.present = true;
+      settings.set('killOnExit', true);
+      sessionAttachMetaOutput = '0\t1\n';
+      infoCalls.length = 0;
+      infoAnswer = undefined;
+      calls.length = 0;
+      await hostProvider.pollPresence(true);
+      assert.ok(calls.some((c) => c.args[0] === 'kill-session'), 'killOnExit auto-kills detached single-window idle shell');
+      const autoToast = infoCalls.find((c) => /stopped in this workspace/.test(c[0]));
+      assert.ok(autoToast && !autoToast.includes('Kill session'), 'already-killed session does not offer Kill session');
+
+      // With killOnExit=true and an attached terminal -> refuses to auto-kill.
+      hostProvider.agentState.claude.present = true;
+      sessionAttachMetaOutput = '1\t1\n';
+      calls.length = 0;
+      await hostProvider.pollPresence(true);
+      assert.strictEqual(calls.filter((c) => c.args[0] === 'kill-session').length, 0, 'killOnExit never kills an attached session');
+    } finally {
+      hostListOutput = null;
+      sessionListOutput = null;
+      agentInfoOutput = null;
+      sessionAttachMetaOutput = '0\t1\n';
+      quickPickAnswer = undefined;
+      quickPickItems = null;
+      warningAnswer = undefined;
+      infoAnswer = undefined;
+      settings.delete('killOnExit');
+      hostProvider.closeIpcServer();
+    }
+
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    assert.ok(pkg.contributes.commands.some((c) => c.command === 'claudeTmux.manageHostSessions'));
+    assert.ok(pkg.contributes.menus['view/title'].some((m) => m.command === 'claudeTmux.manageHostSessions'));
+    assert.ok(pkg.contributes.menus.commandPalette.some((m) => m.command === 'claudeTmux.manageHostSessions'));
+    assert.strictEqual(pkg.contributes.configuration.properties['claudeTmux.killOnExit'].default, false);
+    assert.ok(fs.readFileSync(path.join(root, 'extension.js'), 'utf8').includes("registerCommand('claudeTmux.manageHostSessions'"));
   }
 
   console.log('All extension tests passed.');

@@ -15,10 +15,12 @@ const {
 const { tmux } = require('../tmux');
 const { codexArgsHaveDeveloperOverride } = require('../agent-args');
 const {
-  BUILTIN_AGENTS, BUILTIN_AGENT_IDS, AGENTS, AGENT_IDS, mirroredSessionNames, parseInstanceId,
+  AGENTS, AGENT_IDS, mirroredSessionNames, parseInstanceId,
   agentTypeOf, agentSpec, normalizedWorkspace,
 } = require('../agents');
-const { isWorkspacePath, workspaceRelative, sessionBelongsToWorkspace } = require('../sessions');
+const {
+  isWorkspacePath, workspaceRelative, sessionBelongsToWorkspace, agentMuxPrefixes,
+} = require('../sessions');
 const { launchArgs, agentSessionInfo, launchEnvPrefix } = require('../launch');
 
 module.exports = {
@@ -336,6 +338,62 @@ module.exports = {
     await this.replaceSession(agent, command, 'Restart');
   },
 
+  cleanupInstanceAfterKill(agent) {
+    this.invalidateSessionCache(agent);
+    this.dropQueuedInput(agent);
+    const inst = this.instances.get(agent);
+    const isExtra = !!(inst && inst.id !== inst.agentType);
+    if (isExtra) {
+      this.removeExtraInstance(agent);
+    } else {
+      if (inst) { inst.tmuxTarget = null; inst.customLabel = null; inst.cwd = null; }
+      if (this.agentState[agent]) this.agentState[agent] = this.newAgentState();
+      if (this.writerAgent === agent) {
+        this.writerAgent = null;
+        this.context.workspaceState.update('claudeTmux.pairWriter', undefined);
+      }
+    }
+    if (this.activeAgent === agent) {
+      const next = this.presentAgents()[0] || (AGENT_IDS[0] || 'claude');
+      this.activeAgent = next;
+      this.context.workspaceState.update('claudeTmux.activeAgent', next);
+      this.postActiveAgent();
+    }
+  },
+
+  // Close a session whose agent has already exited back to an idle shell.
+  // Used by the "Kill session" button on the stop notification and by the
+  // optional `claudeTmux.killOnExit` setting. Never touches mirrored sessions,
+  // sessions outside this workspace, or panes where another process started.
+  async killStoppedSession(agent, sessionName, { auto = false } = {}) {
+    if (!sessionName || agentSpec(agent)?.attachSession) return false;
+    if (!await sessionBelongsToWorkspace(sessionName)) return false;
+    const info = await agentSessionInfo(agent, sessionName);
+    if (!info.exists || info.transient) return false;
+    if (!info.shell) {
+      if (auto) return false;
+      // Something else started in the pane since the toast appeared: fall back
+      // to the standard confirmed kill flow instead of killing silently.
+      await this.kill(agent);
+      return false;
+    }
+    if (auto) {
+      const meta = await tmux([
+        'display-message', '-p', '-t', tmuxPaneTarget(sessionName),
+        '#{session_attached}\t#{session_windows}',
+      ]);
+      if (!meta.ok) return false;
+      const [attachedRaw = '', windowsRaw = ''] = meta.out.trim().split('\t');
+      if (Number(attachedRaw) > 0 || Number(windowsRaw) > 1) return false;
+    }
+    await this.withInputSuspended(agent, () => tmux(['kill-session', '-t', tmuxSessionTarget(sessionName)]));
+    this.cleanupInstanceAfterKill(agent);
+    this.postAgents();
+    this.pollPresence(true);
+    this.tick(true);
+    return true;
+  },
+
   async kill(agent = this.activeAgent) {
     if (!this.hasInstance(agent)) return;
     const spec = agentSpec(agent);
@@ -362,26 +420,7 @@ module.exports = {
     );
     if (pick !== 'Kill') return;
     await this.withInputSuspended(agent, () => tmux(['kill-session', '-t', tmuxSessionTarget(s)]));
-    this.invalidateSessionCache(agent);
-    this.dropQueuedInput(agent);
-    const inst = this.instances.get(agent);
-    const isExtra = !!(inst && inst.id !== inst.agentType);
-    if (isExtra) {
-      this.removeExtraInstance(agent);
-    } else {
-      if (inst) { inst.tmuxTarget = null; inst.customLabel = null; inst.cwd = null; }
-      this.agentState[agent] = this.newAgentState();
-      if (this.writerAgent === agent) {
-        this.writerAgent = null;
-        this.context.workspaceState.update('claudeTmux.pairWriter', undefined);
-      }
-    }
-    if (this.activeAgent === agent) {
-      const next = this.presentAgents()[0] || (AGENT_IDS[0] || 'claude');
-      this.activeAgent = next;
-      this.context.workspaceState.update('claudeTmux.activeAgent', next);
-      this.postActiveAgent();
-    }
+    this.cleanupInstanceAfterKill(agent);
     this.postAgents();
     this.pollPresence(true);
     this.tick(true);
@@ -405,25 +444,12 @@ module.exports = {
       return;
     }
     const listed = await tmux(['list-sessions', '-F',
-      '#{session_name}\t#{session_path}\t#{session_created}\t#{session_attached}\t#{session_windows}\t#{@agentmux_root}']);
+      '#{session_name}\t#{session_path}\t#{session_created}\t#{session_attached}\t#{session_windows}\t#{@agentmux_root}\t#{@agentmux_agent_type}\t#{@claude_tmux_agent}']);
     if (!listed.ok) {
       vscode.window.showInformationMessage('No tmux server is running — nothing to clean up.');
       return;
     }
-    // Current prefixes plus the pre-0.10.2 defaults, so this project's sessions
-    // from an older AgentMux are still recognizable as ours. Built-ins, not the
-    // enabled roster: a session left behind by an agent the user has since
-    // disabled is exactly the kind of leftover this command exists to find.
-    // Free-mode launch agents join in too, since their prefix is inline.
-    const cleanupAgents = [...new Set([...BUILTIN_AGENT_IDS, ...AGENT_IDS])];
-    const prefixes = [
-      ...cleanupAgents.map((agent) => {
-        const spec = AGENTS[agent] || BUILTIN_AGENTS[agent];
-        return (spec.prefixSetting ? cfg().get(spec.prefixSetting) : '') || spec.defaultPrefix;
-      }),
-      ...BUILTIN_AGENT_IDS.map((agent) => BUILTIN_AGENTS[agent].defaultPrefix),
-      'tmux_', 'codex_',
-    ].filter(Boolean);
+    const prefixes = agentMuxPrefixes();
     // Free-mode sessions are the user's own; AgentMux never created them, so
     // they are never leftovers of ours and can never appear in this list.
     const mirrored = mirroredSessionNames();
@@ -435,12 +461,16 @@ module.exports = {
     const items = [];
     for (const line of listed.out.split('\n')) {
       if (!line.trim()) continue;
-      const [name, sessionPath = '', created = '', attached = '', windows = '', rootStamp = ''] = line.split('\t');
+      const [
+        name, sessionPath = '', created = '', attached = '', windows = '',
+        rootStamp = '', explicitType = '', paneAgent = '',
+      ] = line.split('\t');
       // The only gate that matters: is this session rooted in THIS project?
       if (!sessionPath || !isWorkspacePath(sessionPath, cwd, rootStamp.trim())) continue;
       const sub = workspaceRelative(sessionPath, cwd);
       if (mirrored.has(name)) continue; // mirrored in free mode, not ours to kill
-      if (!prefixes.some((prefix) => name.startsWith(prefix))) continue; // not created by us
+      const stamped = Boolean(explicitType.trim() || paneAgent.trim());
+      if (!stamped && !prefixes.some((prefix) => name.startsWith(prefix))) continue; // not created by us
       const age = created ? fmtDurationShort(Date.now() - Number(created) * 1000) : '?';
       const isLive = live.has(name);
       items.push({
@@ -448,7 +478,7 @@ module.exports = {
         description: [
           isLive ? 'running agent for this project' : 'leftover',
           sub ? `in ${sub}` : '',
-          attached === '1' ? 'attached' : '',
+          Number(attached) > 0 ? 'attached' : '',
         ].filter(Boolean).join(' · '),
         detail: `${windows || 1} window(s) · up ${age}`,
         session: name,

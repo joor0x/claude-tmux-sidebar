@@ -11,7 +11,7 @@ const { cfg, workspaceFolder } = require('../config');
 const { normalizedPath, tmuxSessionTarget, tmuxPaneTarget } = require('../util');
 const { controlClient, transportMode, tmux } = require('../tmux');
 const { getProjectDir, listSessions } = require('../history');
-const { AGENT_IDS, agentTypeOf, normalizedWorkspace } = require('../agents');
+const { AGENT_IDS, agentTypeOf, agentSpec, normalizedWorkspace } = require('../agents');
 const { sessionName } = require('../sessions');
 const { META_SENTINEL, META_FORMAT, splitFusedCapture } = require('../frames');
 const { paneLooksLikeAgent, agentSessionInfo } = require('../launch');
@@ -60,6 +60,7 @@ module.exports = {
       const hooksOn = cfg().get('stateHooks') !== false;
       const telemetryOn = cfg().get('telemetry') !== false;
       const stopped = [];
+      const autoKill = [];
       const deadExtra = [];
       // Per-agent follow-up (transcript tail, background capture) touches only
       // that agent's state, so it runs concurrently: N agents used to mean N
@@ -100,7 +101,18 @@ module.exports = {
           if (!present) this.setAgentStatus(agent, 'idle');
           if (wasPresent && !present) {
             this.eventLog.append({ type: 'session', agent, action: 'stopped' });
-            stopped.push(agent);
+            const inst = this.instances.get(agent);
+            const canKill = Boolean(info.exists && info.shell && !agentSpec(agent)?.attachSession);
+            const entry = {
+              agent,
+              session: name,
+              canKill,
+              label: this.instanceLabel(agent),
+              targetType: inst?.agentType || agentTypeOf(agent) || agent,
+              folder: inst?.cwd ? path.join(workspaceFolder(), this.instanceSubdir(agent)) : null,
+            };
+            if (canKill && cfg().get('killOnExit')) autoKill.push(entry);
+            stopped.push(entry);
           } else if (present) {
             this.eventLog.append({ type: 'session', agent, action: 'detected' });
           }
@@ -144,6 +156,12 @@ module.exports = {
           }
         }
       }));
+      for (const entry of autoKill) {
+        if (await this.killStoppedSession(entry.agent, entry.session, { auto: true })) {
+          entry.canKill = false;
+          changed = true;
+        }
+      }
       if (stopped.length) this.notifyStopped(stopped);
       for (const extraId of deadExtra) {
         if (this.removeExtraInstance(extraId)) changed = true;
@@ -201,15 +219,26 @@ module.exports = {
   // One toast per presence pass, not one per agent: a tmux server going away
   // takes every session with it, and seven "stopped" notifications stacked on
   // top of each other say less than one line that names them all.
-  notifyStopped(agents) {
-    const labels = agents.map((agent) => this.instanceLabel(agent));
-    if (agents.length === 1) {
-      const targetType = this.instances.get(agents[0])?.agentType || agentTypeOf(agents[0]) || agents[0];
-      // Read now: an extra instance is dropped as soon as this pass ends, and
-      // "Start again" must bring the agent back in the folder it ran in.
-      const folder = this.instances.get(agents[0])?.cwd ? path.join(workspaceFolder(), this.instanceSubdir(agents[0])) : null;
-      vscode.window.showInformationMessage(`${labels[0]} stopped in this workspace.`, 'Start again')
-        .then((choice) => { if (choice === 'Start again') this.startNewSession(targetType, folder); });
+  notifyStopped(entries) {
+    const normalized = entries.map((e) => (typeof e === 'string'
+      ? {
+        agent: e,
+        session: null,
+        canKill: false,
+        label: this.instanceLabel(e),
+        targetType: this.instances.get(e)?.agentType || agentTypeOf(e) || e,
+        folder: this.instances.get(e)?.cwd ? path.join(workspaceFolder(), this.instanceSubdir(e)) : null,
+      }
+      : e));
+    const labels = normalized.map((e) => e.label);
+    if (normalized.length === 1) {
+      const { agent, session, canKill, targetType, folder } = normalized[0];
+      const buttons = canKill && session ? ['Start again', 'Kill session'] : ['Start again'];
+      vscode.window.showInformationMessage(`${labels[0]} stopped in this workspace.`, ...buttons)
+        .then((choice) => {
+          if (choice === 'Start again') this.startNewSession(targetType, folder);
+          else if (choice === 'Kill session') this.killStoppedSession(agent, session);
+        });
       return;
     }
     vscode.window.showInformationMessage(

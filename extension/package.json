@@ -147,6 +147,12 @@
         "icon": "$(clear-all)"
       },
       {
+        "command": "claudeTmux.manageHostSessions",
+        "title": "List / Manage all tmux sessions on this host…",
+        "category": "AgentMux",
+        "icon": "$(server-process)"
+      },
+      {
         "command": "claudeTmux.removeIntegrations",
         "title": "Remove agent integrations (hooks and plugins)",
         "category": "AgentMux"
@@ -302,6 +308,10 @@
           "group": "navigation@3"
         },
         {
+          "command": "claudeTmux.manageHostSessions",
+          "when": "view == claudeTmux.view"
+        },
+        {
           "command": "claudeTmux.moveView",
           "when": "view == claudeTmux.view"
         }
@@ -350,6 +360,9 @@
         },
         {
           "command": "claudeTmux.cleanupSessions"
+        },
+        {
+          "command": "claudeTmux.manageHostSessions"
         },
         {
           "command": "claudeTmux.removeIntegrations"
@@ -955,6 +968,11 @@
           "type": "boolean",
           "default": true,
           "description": "Show a notification when an agent finishes work in the background while its tab is not active or the sidebar is hidden."
+        },
+        "claudeTmux.killOnExit": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically kill an AgentMux-managed tmux session when its agent exits back to an idle shell, provided the session has a single window and no external terminal is attached. Off by default (you can still kill the leftover session from the stop notification or cleanup commands)."
         }
       }
     }

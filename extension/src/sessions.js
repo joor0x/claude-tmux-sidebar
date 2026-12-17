@@ -2,6 +2,7 @@
 
 const vscode = require('vscode');
 const crypto = require('crypto');
+const fs = require('fs');
 const path = require('path');
 const { EXTENSION_ROOT, cfg, workspaceFolder } = require('./config');
 const { escapeRegExp, normalizedPath, shellQuote, tmuxPaneTarget } = require('./util');
@@ -302,9 +303,172 @@ function ipcWaitTargets(until) {
   return new Set([word]);
 }
 
+function agentMuxPrefixes() {
+  // Current prefixes plus the pre-0.10.2 defaults, so sessions from an older
+  // AgentMux or a now-disabled built-in are still recognized as ours.
+  const allAgents = [...new Set([...BUILTIN_AGENT_IDS, ...AGENT_IDS])];
+  return [
+    ...allAgents.map((agent) => {
+      const spec = AGENTS[agent] || BUILTIN_AGENTS[agent];
+      return (spec?.prefixSetting ? cfg().get(spec.prefixSetting) : '') || spec?.defaultPrefix;
+    }),
+    ...BUILTIN_AGENT_IDS.map((agent) => BUILTIN_AGENTS[agent].defaultPrefix),
+    'tmux_', 'codex_',
+  ].filter(Boolean);
+}
+
+function isPidAlive(pid) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try {
+    process.kill(n, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+const HOST_SESSIONS_FORMAT = [
+  '#{session_name}', '#{session_path}', '#{session_created}', '#{session_attached}',
+  '#{session_windows}', '#{pane_current_command}', '#{@agentmux_agent_type}',
+  '#{@claude_tmux_agent}', '#{@agentmux_state}', '#{@agentmux_tool}',
+  '#{@agentmux_label}', '#{@agentmux_root}', '#{pane_title}',
+].join('\t');
+
+function defaultPathExists(p) {
+  if (!p) return false;
+  try { return fs.existsSync(p); } catch { return false; }
+}
+
+// Parse a machine-wide `tmux list-sessions` snapshot into categorized rows for
+// the host session manager. Pure when `pathExists` / `pidAlive` are supplied.
+function parseHostSessions(out, cwd = '', opts = {}) {
+  const {
+    liveSessions = new Set(),
+    mirroredSessions = new Set(),
+    prefixes = agentMuxPrefixes(),
+    pathExists = defaultPathExists,
+    pidAlive = isPidAlive,
+  } = opts;
+  const rows = [];
+  for (const line of String(out || '').split('\n')) {
+    if (!line.trim()) continue;
+    const [
+      name, sessionPath = '', created = '', attachedRaw = '', windowsRaw = '',
+      command = '', explicitType = '', paneAgent = '', state = '', tool = '',
+      label = '', rootStamp = '', ...rest
+    ] = line.split('\t');
+    if (!name) continue;
+    const attached = Number(attachedRaw) > 0;
+    const windows = Math.max(1, Number(windowsRaw) || 1);
+    const createdSec = Number(created) || 0;
+    const title = rest.join('\t').trim();
+    const ctlMatch = /^_agentmux_ctl_(\d+)$/.exec(name);
+    if (ctlMatch) {
+      const pid = Number(ctlMatch[1]);
+      if (pid === process.pid || pidAlive(pid)) continue;
+      rows.push({
+        session: name,
+        path: sessionPath,
+        root: '',
+        project: '(control client)',
+        subdir: '',
+        createdSec,
+        attached,
+        windows,
+        command: command || 'tmux',
+        agentType: null,
+        label: '',
+        status: 'orphaned',
+        lastTool: '',
+        title,
+        group: 'orphaned',
+        inWorkspace: false,
+        isLiveHere: false,
+        isMirrored: false,
+        isAgentMux: true,
+        isControlStale: true,
+        pathMissing: false,
+        cleanupCandidate: !attached,
+      });
+      continue;
+    }
+    const root = rootStamp.trim();
+    const inWorkspace = !!(cwd && isWorkspacePath(sessionPath, cwd, root));
+    const isLiveHere = liveSessions.has(name);
+    const isMirrored = mirroredSessions.has(name);
+    const stampedType = explicitType.trim() || paneAgent.trim();
+    const agentType = foreignAgentType(name, command, stampedType);
+    const hasAgentMuxPrefix = prefixes.some((prefix) => name.startsWith(prefix));
+    const isAgentMux = Boolean(stampedType || root || hasAgentMuxPrefix || isLiveHere);
+    const shell = SHELL_COMMANDS.has(path.basename(command || ''));
+    const checkPath = root || sessionPath;
+    const pathMissing = Boolean(checkPath && !inWorkspace && !pathExists(checkPath));
+    const project = root ? path.basename(root)
+      : sessionPath ? path.basename(sessionPath) : '(no folder)';
+    const subdir = inWorkspace ? workspaceRelative(sessionPath, cwd) : '';
+
+    let status;
+    if (isLiveHere) status = 'live';
+    else if (isMirrored) status = 'mirrored';
+    else if (pathMissing) status = 'orphaned';
+    else if ((isAgentMux || agentType) && shell) status = 'exited';
+    else if (agentType) status = OTHER_AGENT_STATES.has(state) ? state : 'unknown';
+    else status = shell ? 'shell' : 'running';
+
+    let group;
+    if (inWorkspace) group = 'workspace';
+    else if (pathMissing || ((isAgentMux || agentType) && shell)) group = 'orphaned';
+    else if (agentType || isAgentMux) group = 'other-agents';
+    else group = 'external';
+
+    const cleanupCandidate = Boolean(
+      !attached && isAgentMux && !isLiveHere && !isMirrored && (pathMissing || shell)
+    );
+
+    rows.push({
+      session: name,
+      path: sessionPath,
+      root,
+      project,
+      subdir,
+      createdSec,
+      attached,
+      windows,
+      command,
+      agentType,
+      label: label.trim().slice(0, 24),
+      status,
+      lastTool: !shell ? tool : '',
+      title,
+      group,
+      inWorkspace,
+      isLiveHere,
+      isMirrored,
+      isAgentMux,
+      isControlStale: false,
+      pathMissing,
+      cleanupCandidate,
+    });
+  }
+  const groupRank = { workspace: 0, 'other-agents': 1, orphaned: 2, external: 3 };
+  const wsRank = (r) => (r.isLiveHere ? 0 : r.isMirrored ? 1 : r.isAgentMux ? 2 : 3);
+  rows.sort((a, b) => {
+    const gr = (groupRank[a.group] ?? 9) - (groupRank[b.group] ?? 9);
+    if (gr !== 0) return gr;
+    if (a.group === 'workspace') {
+      const wr = wsRank(a) - wsRank(b);
+      if (wr !== 0) return wr;
+    }
+    return a.project.localeCompare(b.project) || a.session.localeCompare(b.session);
+  });
+  return rows;
+}
+
 module.exports = {
   formatTerminalPath, uriToHostPath, baseSessionName, baseSessionNameForInstance, pathHash,
   isWorkspacePath, isInsideWorkspace, workspaceRelative, SHELL_COMMANDS, OTHER_AGENT_STATES, AGENT_PICK_ICONS, parseOtherAgents,
   crossMessageHeader, summarizeOtherAgents, matchSessionToAgentType, sessionName,
-  sessionBelongsToWorkspace, ipcWaitTargets,
+  sessionBelongsToWorkspace, ipcWaitTargets, agentMuxPrefixes, isPidAlive, HOST_SESSIONS_FORMAT,
+  parseHostSessions,
 };

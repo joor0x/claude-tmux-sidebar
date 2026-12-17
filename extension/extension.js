@@ -75,6 +75,7 @@ function activate(context) {
     vscode.commands.registerCommand('claudeTmux.explainState', () => provider.explainState()),
     vscode.commands.registerCommand('claudeTmux.explainScreen', (args) => provider.explainScreen(args)),
     vscode.commands.registerCommand('claudeTmux.cleanupSessions', () => provider.cleanupSessions()),
+    vscode.commands.registerCommand('claudeTmux.manageHostSessions', () => provider.manageHostSessions()),
     vscode.commands.registerCommand('claudeTmux.removeIntegrations', () => provider.removeIntegrations()),
     vscode.commands.registerCommand('claudeTmux.manageIntegrations', () => provider.manageIntegrations()),
     vscode.commands.registerCommand('claudeTmux.installSkill', () => provider.installSkill()),
