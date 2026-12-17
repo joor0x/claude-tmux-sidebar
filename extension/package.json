@@ -766,6 +766,13 @@
           "default": true,
           "description": "Exchange handoff briefings, acknowledgements and arbiter answers through .claude/agentmux/ files instead of pasting/scraping the terminal (pane markers remain the automatic fallback). .claude stays the only coordination medium between the agents."
         },
+        "claudeTmux.arbiterTimeoutSeconds": {
+          "type": "number",
+          "default": 180,
+          "minimum": 15,
+          "maximum": 1800,
+          "description": "Default timeout in seconds for Arbiter rounds when waiting for participating agents to return marked answers (15–1800s). Can also be adjusted per round in the Arbiter dialog."
+        },
         "claudeTmux.handoffDiffChars": {
           "type": "number",
           "default": 6000,

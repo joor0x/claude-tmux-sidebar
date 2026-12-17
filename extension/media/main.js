@@ -77,6 +77,7 @@
   let handoffDraft = null;
   let handoffCurrentMode = 'continue';
   let arbiterPhase = null;
+  let arbiterParticipants = [];
   let arbiterState = null; // { id, phase }
   const agentPresence = byAgent(() => ({ present: false, status: 'idle' }));
   const scrollState = byAgent(() => ({
@@ -929,7 +930,7 @@
   let paneMode = ''; // tmux mode the pane sits in (copy-mode): typing here leaves it
   function isInputLocked() {
     return ['drafting', 'delivering', 'awaitingAck', 'ackTimeout'].includes(handoffPhase)
-      || ['delivering', 'gathering'].includes(arbiterPhase)
+      || (['delivering', 'gathering'].includes(arbiterPhase) && arbiterParticipants.includes(activeAgent))
       || (!!writerAgent && activeAgent !== writerAgent);
   }
 
@@ -1322,6 +1323,7 @@
   }
   function applyPairLock() {
     const transactionLocked = ['drafting', 'delivering', 'awaitingAck', 'ackTimeout'].includes(handoffPhase);
+    const arbiterLocked = ['delivering', 'gathering'].includes(arbiterPhase) && arbiterParticipants.includes(activeAgent);
     const locked = isInputLocked();
     screen.classList.toggle('input-locked', locked);
     screen.setAttribute('aria-readonly', locked ? 'true' : 'false');
@@ -1332,12 +1334,13 @@
     const base = multi ? 'click to type · Alt+1…9 tabs' : 'click to type';
     const hint = transactionLocked
       ? 'handoff in progress'
-      : locked ? `Pair Mode · ${cap(writerAgent)} is writer`
-        : inHistory ? 'scrollback — wheel down at the end returns to live'
-          : paneMode ? `pane is in tmux ${paneMode} · typing here leaves it`
-            // Advertise the two invisible shortcuts — scrollback and prompt
-            // recall — or nobody ever finds them.
-            : `${base} · ⇧PgUp scroll · ⌥↑ prompts · F6 out`;
+      : arbiterLocked ? 'arbiter round in progress'
+        : locked ? `Pair Mode · ${cap(writerAgent)} is writer`
+          : inHistory ? 'scrollback — wheel down at the end returns to live'
+            : paneMode ? `pane is in tmux ${paneMode} · typing here leaves it`
+              // Advertise the two invisible shortcuts — scrollback and prompt
+              // recall — or nobody ever finds them.
+              : `${base} · ⇧PgUp scroll · ⌥↑ prompts · F6 out`;
     if (hint === lastHint) return;
     lastHint = hint;
     hintEl.textContent = hint;
@@ -1376,6 +1379,7 @@
     writerAgent = message.writerAgent || null;
     handoffPhase = message.handoffPhase || null;
     arbiterPhase = message.arbiterPhase || null;
+    arbiterParticipants = Array.isArray(message.arbiterParticipants) ? message.arbiterParticipants : [];
     btnFindings.classList.toggle('hidden', !message.handBack);
     document.body.classList.toggle('tab-subtitles', !!message.tabSubtitles);
     const order = Array.isArray(message.order) && message.order.length ? message.order : AGENT_IDS;
@@ -1570,18 +1574,68 @@
     const box = document.getElementById('arbiter-text');
     return box ? box.value : '';
   }
+  function arbiterSelectedParticipants() {
+    return [...arbiterBody.querySelectorAll('input[name="arbiter-agent"]:checked')]
+      .map((el) => el.value)
+      .filter(Boolean);
+  }
+  function arbiterTimeoutValue() {
+    const input = document.getElementById('arbiter-timeout');
+    return input ? input.value : '';
+  }
+  function fmtArbiterTimeout(seconds) {
+    const s = Math.max(0, Math.round(Number(seconds) || 0));
+    if (!s) return '';
+    if (s < 60) return `${s}s`;
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return rem ? `${m}m ${rem}s` : `${m}m`;
+  }
+  function updateArbiterFormState() {
+    if (!arbiterState || arbiterState.phase !== 'collecting') return;
+    const selected = arbiterSelectedParticipants();
+    const countEl = document.getElementById('arbiter-selected-count');
+    if (countEl) {
+      countEl.textContent = `${selected.length} selected`;
+      countEl.classList.toggle('warn', selected.length < 2);
+    }
+    const hintEl2 = document.getElementById('arbiter-timeout-hint');
+    if (hintEl2) {
+      const val = Number(arbiterTimeoutValue());
+      hintEl2.textContent = Number.isFinite(val) && val > 0 ? fmtArbiterTimeout(val) : '';
+    }
+    arbiterSend.disabled = selected.length < 2;
+  }
   arbiterSend.addEventListener('click', () => {
     if (!arbiterState) return;
     if (arbiterState.phase === 'collecting') {
+      const participants = arbiterSelectedParticipants();
+      if (participants.length < 2) {
+        arbiterError.textContent = 'Select at least two running agents for an arbiter round.';
+        arbiterError.classList.remove('hidden');
+        return;
+      }
       arbiterSend.disabled = true;
       arbiterSend.textContent = 'Asking…';
       arbiterError.classList.add('hidden');
-      vscode.postMessage({ type: 'createArbiter', id: arbiterState.id, question: arbiterQuestionValue() });
+      vscode.postMessage({
+        type: 'createArbiter',
+        id: arbiterState.id,
+        question: arbiterQuestionValue(),
+        participants,
+        timeoutSeconds: arbiterTimeoutValue(),
+      });
     }
   });
   arbiterCancel.addEventListener('click', () => {
     if (arbiterState) vscode.postMessage({ type: 'arbiterCancel', id: arbiterState.id });
     closeArbiter();
+  });
+  arbiterBody.addEventListener('change', (e) => {
+    if (e.target.matches('input[name="arbiter-agent"], #arbiter-timeout')) updateArbiterFormState();
+  });
+  arbiterBody.addEventListener('input', (e) => {
+    if (e.target.matches('#arbiter-timeout')) updateArbiterFormState();
   });
   arbiterBody.addEventListener('click', (e) => {
     const pick = e.target.closest('button[data-winner]');
@@ -2135,30 +2189,68 @@
       timelineEl.classList.remove('hidden');
     } else if (m.type === 'arbiterPrompt') {
       arbiterState = { id: m.id, phase: 'collecting' };
-      arbiterMeta.textContent = 'One question to every running agent, no file changes. The winner becomes Pair Mode writer.';
-      arbiterBody.innerHTML = '<textarea id="arbiter-text" spellcheck="false" placeholder="Design question, bug diagnosis, \'which approach is right\'…"></textarea>';
+      const candidates = Array.isArray(m.candidates) && m.candidates.length
+        ? m.candidates
+        : (Array.isArray(m.participants) ? m.participants : []).map((id) => ({
+            id, label: cap(id), model: '', status: 'idle', busy: false, selected: true,
+          }));
+      const minSec = Number(m.minTimeoutSeconds) || 15;
+      const maxSec = Number(m.maxTimeoutSeconds) || 1800;
+      const defaultSec = Number(m.timeoutSeconds) || 180;
+      const candidateHtml = candidates.map((c) => {
+        const label = c.label || cap(c.id);
+        const statusTag = c.busy
+          ? `<span class="arb-agent-status">${c.status === 'needs-input' ? 'needs input' : 'busy'}</span>`
+          : '';
+        const modelTag = c.model ? `<span class="arb-agent-model" title="${esc(c.model)}">${esc(c.model)}</span>` : '';
+        return `<label class="arb-agent-opt${c.busy ? ' busy' : ''}">`
+          + `<input type="checkbox" name="arbiter-agent" value="${esc(c.id)}"${c.selected && !c.busy ? ' checked' : ''}${c.busy ? ' disabled' : ''}>`
+          + `<span class="arb-agent-name">${esc(label)}</span>${modelTag}${statusTag}</label>`;
+      }).join('');
+      arbiterMeta.textContent = 'Ask selected running agents in parallel, no file changes. The winner becomes Pair Mode writer.';
+      arbiterBody.innerHTML =
+        `<div class="arb-section">`
+        + `<div class="arb-row-head"><span>Participants (min 2)</span><span id="arbiter-selected-count" class="arb-count"></span></div>`
+        + `<div class="arb-agents">${candidateHtml}</div>`
+        + `</div>`
+        + `<div class="arb-timeout-row">`
+        + `<label for="arbiter-timeout">Response timeout (s)</label>`
+        + `<div class="arb-timeout-ctrl">`
+        + `<input id="arbiter-timeout" type="number" min="${minSec}" max="${maxSec}" step="15" value="${defaultSec}">`
+        + `<span id="arbiter-timeout-hint" class="arb-timeout-hint">${esc(fmtArbiterTimeout(defaultSec))}</span>`
+        + `</div>`
+        + `</div>`
+        + '<textarea id="arbiter-text" spellcheck="false" placeholder="Design question, bug diagnosis, \'which approach is right\'…"></textarea>';
       arbiterError.classList.add('hidden');
-      arbiterSend.disabled = false;
       arbiterSend.textContent = 'Ask the agents';
       arbiterSend.classList.remove('hidden');
       arbiterCancel.disabled = false;
       arbiterModal.classList.remove('hidden');
+      updateArbiterFormState();
       document.getElementById('arbiter-text').focus();
     } else if (m.type === 'arbiterGathering') {
       if (!arbiterState || arbiterState.id !== m.id) return;
       arbiterState.phase = 'gathering';
-      arbiterMeta.textContent = 'Every running agent is answering… input is paused until the round finishes.';
-      arbiterBody.innerHTML = '<div class="sess-empty">Waiting for every marked answer (up to 3 minutes)…</div>';
+      const who = Array.isArray(m.participants) && m.participants.length
+        ? m.participants.map((agent) => cap(agent)).join(', ')
+        : 'selected agents';
+      const timeoutLabel = fmtArbiterTimeout(m.timeoutSeconds || 180) || '3m';
+      arbiterMeta.textContent = 'Participating agents are answering… input to those panes is paused until the round finishes.';
+      arbiterBody.innerHTML = `<div class="sess-empty">Waiting for ${esc(who)} (up to ${esc(timeoutLabel)})…</div>`;
       arbiterSend.disabled = true;
       arbiterSend.textContent = 'Gathering…';
     } else if (m.type === 'arbiterVerdict') {
       if (!arbiterState || arbiterState.id !== m.id) return;
       arbiterState.phase = 'verdict';
       arbiterMeta.textContent = 'Pick the answer to act on — the winner becomes the Pair Mode writer.';
-      const side = (agent, text) => text
-        ? `<details open class="arb-answer"><summary>${esc(cap(agent))}</summary><pre>${esc(text)}</pre>`
-          + `<button class="primary" data-winner="${esc(agent)}">Use ${esc(cap(agent))}'s answer</button></details>`
-        : `<div class="sess-empty">${esc(cap(agent))} returned no marked answer.</div>`;
+      const models = m.models || {};
+      const side = (agent, text) => {
+        const modelTag = models[agent] ? ` <span class="arb-agent-model">${esc(models[agent])}</span>` : '';
+        return text
+          ? `<details open class="arb-answer"><summary>${esc(cap(agent))}${modelTag}</summary><pre>${esc(text)}</pre>`
+            + `<button class="primary" data-winner="${esc(agent)}">Use ${esc(cap(agent))}'s answer</button></details>`
+          : `<div class="sess-empty">${esc(cap(agent))} returned no marked answer.</div>`;
+      };
       const answered = m.answers || {};
       const roster = (m.participants && m.participants.length) ? m.participants : INSTANCE_IDS;
       arbiterBody.innerHTML = roster.map((agent) => side(agent, answered[agent])).join('');
@@ -2167,10 +2259,10 @@
     } else if (m.type === 'arbiterError') {
       if (!arbiterState || arbiterState.id !== m.id) return;
       if (arbiterState.phase === 'collecting') {
-        arbiterSend.disabled = false;
         arbiterSend.textContent = 'Ask the agents';
         arbiterError.textContent = m.error || 'Arbiter round failed.';
         arbiterError.classList.remove('hidden');
+        updateArbiterFormState();
       } else {
         arbiterError.textContent = m.error || 'Arbiter round failed.';
         arbiterError.classList.remove('hidden');

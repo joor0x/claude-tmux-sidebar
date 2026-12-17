@@ -951,8 +951,79 @@ button.primary:hover { background: var(--vscode-button-hoverBackground, #1177bb)
   font-size: 11px;
 }
 
-/* arbiter verdict */
+/* arbiter prompt & verdict */
 #arbiter-body { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; flex: 1 1 auto; }
+.arb-section { display: flex; flex-direction: column; gap: 5px; }
+.arb-row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground, #999);
+}
+.arb-count { font-variant-numeric: tabular-nums; }
+.arb-count.warn { color: var(--vscode-errorForeground, #f48771); }
+.arb-agents { display: flex; flex-wrap: wrap; gap: 5px; }
+.arb-agent-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--vscode-widget-border, var(--border-sub));
+  background: var(--surface-1, rgba(255,255,255,.04));
+  font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+  max-width: 100%;
+}
+.arb-agent-opt input[type="checkbox"] { margin: 0; cursor: pointer; accent-color: var(--vscode-focusBorder, #0e639c); }
+.arb-agent-opt.busy { opacity: 0.55; cursor: not-allowed; }
+.arb-agent-opt.busy input[type="checkbox"] { cursor: not-allowed; }
+.arb-agent-name { font-weight: 500; }
+.arb-agent-model {
+  font-size: 10px;
+  font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+  color: var(--vscode-descriptionForeground, #999);
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arb-agent-status {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--vscode-inputValidation-warningBackground, rgba(160,120,20,.25));
+  color: var(--vscode-editorWarning-foreground, #cca700);
+}
+.arb-timeout-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground, #999);
+}
+.arb-timeout-ctrl { display: inline-flex; align-items: center; gap: 6px; }
+#arbiter-timeout {
+  width: 72px;
+  padding: 3px 6px;
+  font: 11px/1.3 ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  color: var(--vscode-input-foreground, #ddd);
+  background: var(--vscode-input-background, var(--surface-solid));
+  border: 1px solid var(--vscode-input-border, var(--border-sub));
+  border-radius: 4px;
+  outline: none;
+}
+#arbiter-timeout:focus { border-color: var(--vscode-focusBorder, #0e639c); }
+.arb-timeout-hint {
+  min-width: 34px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--vscode-descriptionForeground, #999);
+}
 #arbiter-body textarea {
   width: 100%;
   min-height: 140px;

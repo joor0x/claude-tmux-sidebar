@@ -93,7 +93,8 @@ module.exports = {
     if (info.paneMode) return 'pane-mode';
     if (Date.now() - this._lastInputAt < IDE_TYPING_QUIET_MS) return 'typing';
     if (this.handoff && ['drafting', 'delivering', 'awaitingAck', 'ackTimeout'].includes(this.handoff.phase)) return 'handoff';
-    if (this.arbiter && ['delivering', 'gathering'].includes(this.arbiter.phase)) return 'arbiter';
+    if (this.arbiter && ['delivering', 'gathering'].includes(this.arbiter.phase)
+      && (!Array.isArray(this.arbiter.participants) || this.arbiter.participants.includes(agent))) return 'arbiter';
     if (!queue || queue.suspended || queue.data || queue.inFlight) return 'input';
     return null;
   },

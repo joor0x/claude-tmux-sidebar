@@ -60,7 +60,9 @@ module.exports = {
     if (live.status === 'needs-input' && args?.protectDialog !== false) {
       return { ok: false, agent, reason: 'agent_blocked', message: 'Target agent is awaiting input on a dialog' };
     }
-    if (this.handoff || this.arbiter) return { ok: false, agent, reason: 'transaction-in-progress' };
+    if (this.handoff || (this.arbiter && (!Array.isArray(this.arbiter.participants) || this.arbiter.participants.includes(agent)))) {
+      return { ok: false, agent, reason: 'transaction-in-progress' };
+    }
     if (this.writerAgent && agent !== this.writerAgent) {
       return { ok: false, agent, reason: 'pair-locked', writer: this.writerAgent };
     }

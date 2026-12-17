@@ -46,7 +46,8 @@ module.exports = {
       if (this.view) this.view.webview.postMessage({ type: 'inputSuspended', agent, reason: 'handoff' });
       return Promise.resolve(false);
     }
-    if (!system && this.arbiter && ['delivering', 'gathering'].includes(this.arbiter.phase)) {
+    if (!system && this.arbiter && ['delivering', 'gathering'].includes(this.arbiter.phase)
+      && (!Array.isArray(this.arbiter.participants) || this.arbiter.participants.includes(agent))) {
       if (this.view) this.view.webview.postMessage({ type: 'inputSuspended', agent, reason: 'arbiter' });
       return Promise.resolve(false);
     }
@@ -152,7 +153,8 @@ module.exports = {
       if (this.view) this.view.webview.postMessage({ type: 'inputSuspended', agent, reason: 'handoff' });
       return { ok: false, reason: 'handoff' };
     }
-    if (this.arbiter && ['delivering', 'gathering'].includes(this.arbiter.phase)) {
+    if (this.arbiter && ['delivering', 'gathering'].includes(this.arbiter.phase)
+      && (!Array.isArray(this.arbiter.participants) || this.arbiter.participants.includes(agent))) {
       if (this.view) this.view.webview.postMessage({ type: 'inputSuspended', agent, reason: 'arbiter' });
       return { ok: false, reason: 'arbiter' };
     }

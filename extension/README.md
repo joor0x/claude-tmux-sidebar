@@ -261,11 +261,14 @@ either side is detected as working:
 
 ### Arbiter mode
 
-`⚖` (or **AgentMux: Ask the agents**) sends one question to every running
-agent in parallel — answers only, no file changes. All replies are gathered
-through the `.claude/agentmux` channel and shown side by side; the answer you
-pick makes that agent the Pair Mode writer and tells it to proceed. At least
-two agents must be running and back at their prompt.
+`⚖` (or **AgentMux: Ask the agents**) sends one question to the selected
+running agents in parallel — answers only, no file changes. You can uncheck
+agents to exclude them from a round (busy agents are automatically excluded
+rather than blocking idle ones) and adjust the response timeout per round or
+via `claudeTmux.arbiterTimeoutSeconds` (default `180`, range `15`–`1800`). All
+replies are gathered through the `.claude/agentmux` channel and shown side by
+side; the answer you pick makes that agent the Pair Mode writer and tells it to
+proceed. At least two running agents must be back at their prompt.
 
 The briefing capsule now includes recent commits, capped real diff hunks, your
 task file (`claudeTmux.handoffTodoFile`), optional verify-command output
@@ -633,6 +636,7 @@ settings.
 | `claudeTmux.eventLog` | `true` | Timeline ledger at `.claude/agentmux/ledger.jsonl`. |
 | `claudeTmux.tmuxStatusBar` | `true` | AgentMux facts on the tmux status line of agent sessions. |
 | `claudeTmux.fileChannel` | `true` | Handoffs/ACKs/arbiter answers travel as `.claude/agentmux` files. |
+| `claudeTmux.arbiterTimeoutSeconds` | `180` | Default response timeout in seconds for Arbiter rounds (15–1800, overridable per round). |
 | `claudeTmux.handoffDiffChars` | `6000` | Diff-hunk budget in briefings (0 disables). |
 | `claudeTmux.handoffTodoFile` | `tasks/todo.md` | Task file included in briefings (empty disables). |
 | `claudeTmux.handoffVerifyCommand` | `""` | Optional trust-gated verify command run once at draft time. |

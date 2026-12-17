@@ -168,13 +168,17 @@ Control already on, for example `["claude", "antigravity"]`:
 
 ## Arbiter: ask the agents
 
-Press `⚖` (at least two agents must be running and back at their prompt), type
-one question, and AgentMux delivers it to every running agent in parallel with
-an answers-only, no-file-changes instruction. All marked answers are collected
-through `.claude/agentmux/answer-<id>-<agent>.md` (pane markers as fallback)
-and shown stacked for comparison. Picking a winner makes that agent the Pair
-Mode writer and tells it to proceed; input to the participating panes stays
-paused while answers are being gathered (up to 3 minutes, cancellable).
+Press `⚖` (at least two running agents must be back at their prompt), choose
+which running agents participate (at least two; busy agents appear unchecked
+and disabled rather than blocking the rest), adjust the response timeout if
+needed (defaults to `claudeTmux.arbiterTimeoutSeconds`, 180s, configurable
+between 15s and 1800s), and type one question. AgentMux delivers it to the
+selected agents in parallel with an answers-only, no-file-changes instruction.
+All marked answers are collected through `.claude/agentmux/answer-<id>-<agent>.md`
+(pane markers as fallback) and shown stacked for comparison. Picking a winner
+makes that agent the Pair Mode writer and tells it to proceed; input stays
+paused only for the participating panes while answers are being gathered
+(cancellable).
 
 Pair Mode never commits, resets or reverts the working tree. Its lock applies to
 this VS Code view only; another tmux client can still type into either session.

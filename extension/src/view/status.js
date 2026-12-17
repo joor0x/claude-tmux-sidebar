@@ -79,6 +79,7 @@ module.exports = {
         && this.agentState[this.lastCompletedHandoff.source]?.present
         && this.agentState[this.lastCompletedHandoff.target]?.present),
       arbiterPhase: this.arbiter?.phase || null,
+      arbiterParticipants: Array.isArray(this.arbiter?.participants) ? this.arbiter.participants : [],
       tabSubtitles: cfg().get('tabSubtitles') === true,
     });
     this.updateStatusBar();

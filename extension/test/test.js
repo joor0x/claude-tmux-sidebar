@@ -1238,14 +1238,31 @@ async function run() {
   provider.waitForHandoffDraft = realWaitForDraft;
   provider.handoff = null;
 
-  // Arbiter rounds scale to every running agent.
+  // Arbiter rounds scale to running agents, support unchecking participants,
+  // allow idle agents to proceed even if another is busy, and parameterize timeout.
   for (const agent of AGENT_IDS) {
     provider.agentState[agent].present = true;
     provider.agentState[agent].status = 'idle';
   }
+  provider.agentState.claude.telemetry = { model: 'claude-opus-4-6', turns: 1, inTokens: 10, outTokens: 20, cacheTokens: 0 };
+  settings.set('arbiterTimeoutSeconds', 240);
+  messages.length = 0;
   provider.prepareArbiter();
-  assert.strictEqual(provider.arbiter.participants.join(','), AGENT_IDS.join(','), 'every running agent joins the round');
+  assert.strictEqual(provider.arbiter.participants.join(','), AGENT_IDS.join(','), 'every idle running agent is selected by default');
+  assert.strictEqual(provider.arbiter.timeoutSeconds, 240, 'arbiter reads default timeout from claudeTmux.arbiterTimeoutSeconds');
+  const promptMsg = messages.at(-1);
+  assert.strictEqual(promptMsg.type, 'arbiterPrompt');
+  assert.strictEqual(promptMsg.timeoutSeconds, 240);
+  assert.strictEqual(promptMsg.candidates.find((c) => c.id === 'claude')?.model, 'claude-opus-4-6');
   provider.cancelArbiter(provider.arbiter.id);
+
+  // Out-of-range setting is clamped to [15, 1800].
+  settings.set('arbiterTimeoutSeconds', 5);
+  provider.prepareArbiter();
+  assert.strictEqual(provider.arbiter.timeoutSeconds, 15, 'timeout setting clamps below minimum');
+  provider.cancelArbiter(provider.arbiter.id);
+  settings.delete('arbiterTimeoutSeconds');
+
   provider.agentState.antigravity.present = false;
   provider.prepareArbiter();
   assert.strictEqual(
@@ -1254,11 +1271,91 @@ async function run() {
     'a stopped agent sits the round out'
   );
   provider.cancelArbiter(provider.arbiter.id);
+
+  // A busy agent is unchecked/excluded rather than blocking other idle agents,
+  // as long as at least two idle agents remain.
   provider.agentState.antigravity.present = true;
   provider.agentState.antigravity.status = 'working';
+  messages.length = 0;
   provider.prepareArbiter();
-  assert.strictEqual(provider.arbiter, null, 'a mid-turn running agent still blocks the round');
+  assert.ok(provider.arbiter, 'idle agents can still run an arbiter round while another agent is busy');
+  assert.ok(!provider.arbiter.participants.includes('antigravity'), 'a busy agent is excluded from default participants');
+  const busyCand = messages.at(-1).candidates.find((c) => c.id === 'antigravity');
+  assert.strictEqual(busyCand.busy, true);
+  assert.strictEqual(busyCand.selected, false);
+
+  // Validation gates in createArbiter: <2 participants, busy participant, invalid timeout.
+  const arbId = provider.arbiter.id;
+  messages.length = 0;
+  await provider.createArbiter({ id: arbId, question: 'Which design?', participants: ['claude'], timeoutSeconds: 60 });
+  assert.strictEqual(provider.arbiter.phase, 'collecting', 'fewer than 2 selected participants must stay in collecting');
+  assert.strictEqual(messages.at(-1).type, 'arbiterError');
+
+  messages.length = 0;
+  await provider.createArbiter({ id: arbId, question: 'Which design?', participants: ['claude', 'antigravity'], timeoutSeconds: 60 });
+  assert.strictEqual(provider.arbiter.phase, 'collecting', 'selecting a busy agent must stay in collecting');
+  assert.strictEqual(messages.at(-1).type, 'arbiterError');
+
+  messages.length = 0;
+  await provider.createArbiter({ id: arbId, question: 'Which design?', participants: ['claude', 'codex'], timeoutSeconds: 5 });
+  assert.strictEqual(provider.arbiter.phase, 'collecting', 'out-of-range timeoutSeconds must stay in collecting');
+  assert.strictEqual(messages.at(-1).type, 'arbiterError');
+
+  // Subset delivery, custom timeoutMs, and participant-scoped input suspension.
+  const deliveredAgents = [];
+  const waitTimeouts = [];
+  const origSendInputData = provider.sendInputData.bind(provider);
+  const origWaitForMarkedBlock = provider.waitForMarkedBlock.bind(provider);
+  const origWithInputSuspended = provider.withInputSuspended.bind(provider);
+  provider.sendInputData = async (agent, data) => {
+    if (data !== '\r') deliveredAgents.push(agent);
+    return { ok: true };
+  };
+  provider.withInputSuspended = async (_agent, fn) => fn();
+  let releaseGather;
+  const gatherBarrier = new Promise((resolve) => { releaseGather = resolve; });
+  provider.waitForMarkedBlock = async (opts) => {
+    waitTimeouts.push(opts.timeoutMs);
+    await gatherBarrier;
+    return `answer for ${opts.id}`;
+  };
+  const roundPromise = provider.createArbiter({
+    id: arbId,
+    question: 'Compare approaches',
+    participants: ['claude', 'codex'],
+    timeoutSeconds: 90,
+  });
+  // Wait until gathering phase starts.
+  for (let i = 0; i < 40 && provider.arbiter?.phase !== 'gathering'; i++) {
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assert.strictEqual(provider.arbiter.phase, 'gathering');
+  assert.deepStrictEqual(deliveredAgents.sort(), ['claude', 'codex'], 'only checked participants receive the arbiter question');
+  assert.deepStrictEqual(waitTimeouts, [90000, 90000], 'custom timeoutSeconds is forwarded to waitForMarkedBlock');
+  const gatheringMsg = messages.find((m) => m.type === 'arbiterGathering' && m.id === arbId);
+  assert.strictEqual(gatheringMsg.timeoutSeconds, 90);
+  assert.deepStrictEqual(Array.from(gatheringMsg.participants), ['claude', 'codex']);
+  // Input is paused for participants, NOT for unchecked agents (e.g. opencode).
+  const blockedRes = await provider.queueInput('claude', 'x', true);
+  assert.strictEqual(blockedRes, false, 'input to a participating agent is suspended during gathering');
+  const uncheckedRes = await provider.queueInput('opencode', 'hello', true);
+  assert.notStrictEqual(uncheckedRes, false, 'input to an unchecked agent stays allowed during gathering');
+
+  releaseGather();
+  await roundPromise;
+  assert.strictEqual(provider.arbiter.phase, 'verdict');
+  const verdictMsg = messages.find((m) => m.type === 'arbiterVerdict' && m.id === arbId);
+  assert.deepStrictEqual(Array.from(verdictMsg.participants), ['claude', 'codex']);
+  assert.strictEqual(verdictMsg.models.claude, 'claude-opus-4-6');
+
+  provider.sendInputData = origSendInputData;
+  provider.waitForMarkedBlock = origWaitForMarkedBlock;
+  provider.withInputSuspended = origWithInputSuspended;
+  provider.cancelArbiter(arbId);
   provider.agentState.antigravity.status = 'idle';
+  provider.agentState.claude.status = 'idle';
+  provider.agentState.codex.status = 'idle';
+  provider.agentState.claude.telemetry = null;
 
   // ---- OpenCode as a fourth agent ------------------------------------------------------
   assert.ok(AGENT_IDS.includes('opencode'), 'OpenCode must be a registered agent');
