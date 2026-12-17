@@ -7,6 +7,11 @@
 // touches the rest of AgentMux through exactly one call, provider.sendToAgent.
 // With no config file it stays silent: no status bar items, no polling, and the
 // two commands only explain how to set it up.
+//
+// The way back: a request sent from here records which tmux session asked
+// (payload.origin.session, which the Worker copies onto the reply). When the
+// reply shows up in the inbox it is offered to, or typed into, that session,
+// depending on claudeTmux.busDeliverReplies.
 
 const vscode = require('vscode');
 const fs = require('fs');
@@ -15,12 +20,20 @@ const path = require('path');
 const { URL } = require('url');
 
 const BUS_SUMMARY_MAX = 300;
-const BUS_BODY_MAX = 7000;        // the Worker caps the whole payload JSON at 8000
+const BUS_PAYLOAD_MAX = 8000;     // the Worker's cap on the payload, counted as JSON
+const BUS_BODY_MAX = 7000;        // leaves room for the other fields and JSON escaping
 const BUS_TIMEOUT_MS = 10000;
 const BUS_POLL_MS = 60000;
 const BUS_CLOUD_AGENTS = ['duet', 'dots'];
 // Bus name -> AgentMux agent type. Antigravity's CLI, and its bus name, is agy.
 const BUS_LOCAL_AGENTS = { claude: 'claude', codex: 'codex', agy: 'antigravity' };
+const BUS_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+const BUS_REPLY_MODES = ['manual', 'notify', 'auto'];
+const BUS_SENT_KEY = 'agentmux.busSent';         // requests sent from this workspace, awaiting an answer
+const BUS_HANDLED_KEY = 'agentmux.busHandled';   // replies already handed to a session: { id: timestamp }
+const BUS_SENT_MAX = 20;
+const BUS_STATUS_MAX = 5;                         // sent requests looked up per poll
+const BUS_KEEP_MS = 7 * 24 * 3600 * 1000;
 
 function busConfigPath() {
   const base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
@@ -40,7 +53,7 @@ function readBusConfig(file = busConfigPath()) {
   if (!url || !token) return null;
   // The token travels in a header: refuse to send it over plain http.
   if (!/^https:\/\//i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(url)) return null;
-  const sender = /^[a-z0-9][a-z0-9._-]{0,31}$/.test(stored.sender || '') ? stored.sender : 'human';
+  const sender = BUS_NAME_RE.test(stored.sender || '') ? stored.sender : 'human';
   return { url, token, sender };
 }
 
@@ -68,9 +81,10 @@ async function busRequest(config, method, route, { query, body } = {}) {
   return data;
 }
 
-// Pending messages for every local agent, oldest first. The Worker answers one
-// target at a time (plus "any"), so a message to "any" comes back three times.
-async function busInbox(config, targets = Object.keys(BUS_LOCAL_AGENTS)) {
+// Pending messages for every local agent and for the human (where the answers
+// to "Send to Cloud" land), oldest first. The Worker answers one target at a
+// time (plus "any"), so a message to "any" comes back once per target.
+async function busInbox(config, targets = [...new Set([...Object.keys(BUS_LOCAL_AGENTS), config.sender])]) {
   const replies = await Promise.all(targets.map((target) => (
     busRequest(config, 'GET', '/inbox', { query: { target, claim: 'false', limit: 10 } })
   )));
@@ -89,15 +103,207 @@ function busOutbox(config, { target, summary, payload }) {
   });
 }
 
+// One message with its status and its replies. Changes nothing.
+function busMessage(config, id) {
+  return busRequest(config, 'GET', `/message/${encodeURIComponent(id)}`);
+}
+
 // One line, no control characters: the text is typed into a terminal, where a
 // stray newline would submit half a prompt.
 function busOneLine(text) {
   return String(text || '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+// Everything in it comes from the bus, so every piece is reduced to a safe
+// shape: ids and names to their alphabets, the summary to one quoted line.
 function busInjectionText(message) {
   const summary = busOneLine(message.summary).replace(/"/g, "'");
-  return `Usa el skill agent-bus para reclamar y procesar el mensaje ${busOneLine(message.id)}: "${summary}"`;
+  const id = busOneLine(message.id);
+  const name = (value) => (BUS_NAME_RE.test(value || '') ? value : '');
+  const target = name(message.target);
+  // The skill claims with the agent's own name, which cannot take a message
+  // addressed to someone else (an answer to the human, routed to this agent).
+  const foreign = target && target !== 'any' && !(target in BUS_LOCAL_AGENTS)
+    ? ` (dirigido a ${target}: reclámalo con --target ${target})` : '';
+  const replyTo = String(message.reply_to || '').replace(/[^\w-]/g, '');
+  if (replyTo) {
+    const from = name(message.sender) ? ` de ${message.sender}` : '';
+    return `Usa el skill agent-bus para reclamar y procesar la respuesta ${id}${from} a la petición ${replyTo}${foreign}: "${summary}"`;
+  }
+  return `Usa el skill agent-bus para reclamar y procesar el mensaje ${id}${foreign}: "${summary}"`;
+}
+
+// ---- the way back: requests sent from here and the replies to them ---------------
+
+function busReplyMode() {
+  const mode = vscode.workspace.getConfiguration('claudeTmux').get('busDeliverReplies');
+  return BUS_REPLY_MODES.includes(mode) ? mode : 'notify';
+}
+
+function busStore(provider) { return provider?.context?.workspaceState || null; }
+
+function busSentList(provider) {
+  const list = busStore(provider)?.get(BUS_SENT_KEY);
+  const cutoff = Date.now() - BUS_KEEP_MS;
+  return Array.isArray(list) ? list.filter((entry) => entry?.id && entry.at > cutoff) : [];
+}
+
+function busSaveSent(provider, list) {
+  return busStore(provider)?.update(BUS_SENT_KEY, list.slice(-BUS_SENT_MAX));
+}
+
+function busHandled(provider) {
+  const stored = busStore(provider)?.get(BUS_HANDLED_KEY);
+  const cutoff = Date.now() - BUS_KEEP_MS;
+  const fresh = {};
+  for (const [id, at] of Object.entries(stored && typeof stored === 'object' ? stored : {})) {
+    if (at > cutoff) fresh[id] = at;
+  }
+  return fresh;
+}
+
+// Remembers a request sent from this workspace so its answer can be followed
+// and, when the reply names no session, still finds the agent that asked.
+function busRememberSent(provider, { id, target, summary, agent }) {
+  if (!id || !busStore(provider)) return undefined;
+  return busSaveSent(provider, [...busSentList(provider), {
+    id, target, summary: busOneLine(summary).slice(0, BUS_SUMMARY_MAX), agent: agent || null, at: Date.now(),
+  }]);
+}
+
+function busMarkHandled(provider, id) {
+  return busStore(provider)?.update(BUS_HANDLED_KEY, { ...busHandled(provider), [id]: Date.now() });
+}
+
+// The session a new request is asked on behalf of: the agent in front of the
+// user, when it is running. Its tmux session name travels as payload.origin.
+async function busOrigin(provider) {
+  const agent = provider?.activeAgent;
+  if (!agent || !provider.agentState?.[agent]?.present) return null;
+  try {
+    const session = await provider.sessionNameForInstance(agent);
+    return session ? { agent, session: String(session) } : null;
+  } catch { return null; }
+}
+
+// Which of this window's agents a reply belongs to, or null when it is not
+// ours: the session the request named, else the agent a request sent from this
+// workspace was asked for. A reply naming a session this window does not have
+// belongs to another window and is left alone.
+async function busReplyAgent(provider, message, sent) {
+  const session = message?.payload?.origin?.session;
+  if (typeof session === 'string' && session) {
+    for (const id of provider.instanceIds()) {
+      let name = null;
+      try { name = await provider.sessionNameForInstance(id); } catch { /* skip */ }
+      if (name === session) return id;
+    }
+    return null;
+  }
+  const entry = sent.find((item) => item.id === message.reply_to);
+  return entry?.agent && provider.instances.has(entry.agent) ? entry.agent : null;
+}
+
+async function busDeliverReply(provider, message, agent) {
+  const result = await provider.sendToAgent({ agent, text: busInjectionText(message) });
+  if (result?.ok) await busMarkHandled(provider, message.id);
+  return result;
+}
+
+const busOffered = new Set(); // replies already announced in this window
+
+// Looks at the pending inbox for replies that belong to this window's sessions
+// and, depending on the mode, offers or delivers each one once. The reply
+// itself stays on the bus until the agent claims it; only its id and one-line
+// summary are typed. Returns what was done, for the tests and the tooltip.
+async function busProcessReplies(provider, messages, mode = busReplyMode()) {
+  const done = { delivered: [], offered: [], waiting: [] };
+  if (mode === 'manual' || !provider) return done;
+  const sent = busSentList(provider);
+  const handled = busHandled(provider);
+  for (const message of messages) {
+    if (!message?.reply_to || !message.id || handled[message.id]) continue;
+    const agent = await busReplyAgent(provider, message, sent);
+    if (!agent) continue;
+    const label = provider.instanceLabel(agent);
+    const state = provider.agentState?.[agent];
+    if (mode === 'auto') {
+      // Only at a prompt: never typed over a dialog or into the middle of a turn.
+      // A busy or stopped session is simply tried again on the next poll.
+      if (state?.present && ['idle', 'done'].includes(state.status)) {
+        const result = await busDeliverReply(provider, message, agent);
+        if (result?.ok) { done.delivered.push(message.id); continue; }
+      }
+      done.waiting.push(message.id);
+      if (!busOffered.has(message.id)) {
+        busOffered.add(message.id);
+        vscode.window.showInformationMessage(
+          `AgentMux: ${message.sender} replied: "${busOneLine(message.summary)}". It will be handed to ${label} when it is back at the prompt.`
+        );
+      }
+      continue;
+    }
+    if (busOffered.has(message.id)) { done.waiting.push(message.id); continue; }
+    busOffered.add(message.id);
+    done.offered.push(message.id);
+    const action = `Hand to ${label}`;
+    // Not awaited: a notification left open must not stall the poll.
+    Promise.resolve(vscode.window.showInformationMessage(
+      `AgentMux: ${message.sender} replied: "${busOneLine(message.summary)}"`, action, 'Later'
+    )).then(async (choice) => {
+      if (choice !== action) return;
+      const result = await busDeliverReply(provider, message, agent);
+      if (!result?.ok) {
+        vscode.window.showWarningMessage(
+          `AgentMux: could not hand the reply to ${label} (${result?.message || result?.reason || 'unknown'}). It is still in the agent-bus inbox.`
+        );
+      }
+    }).catch(() => {});
+  }
+  return done;
+}
+
+let busStatusUnsupported = false; // a Worker deployed before GET /message existed
+
+// Follows the requests sent from this workspace: stops asking about the ones
+// that were answered (the entry stays, it is how a reply without an origin
+// finds its session), says so once when one was closed without an answer, and
+// returns the ones still open with their status, for the tooltip.
+async function busCheckSent(provider, config) {
+  const sent = busSentList(provider);
+  if (!sent.length || busStatusUnsupported) return [];
+  const keep = [];
+  const open = [];
+  let changed = false;
+  const recent = sent.filter((entry) => !entry.answered).slice(-BUS_STATUS_MAX);
+  for (const entry of sent) {
+    if (!recent.includes(entry)) { keep.push(entry); continue; }
+    let message;
+    try {
+      message = await busMessage(config, entry.id);
+    } catch (error) {
+      if (/not found|HTTP 404/i.test(error.message)) { busStatusUnsupported = true; return []; }
+      if (/no message with id/i.test(error.message)) { changed = true; continue; } // gone from the bus
+      keep.push(entry);
+      continue;
+    }
+    if ((message?.replies || []).length) { // the reply takes it from here
+      keep.push({ ...entry, answered: true });
+      changed = true;
+      continue;
+    }
+    if (message?.status === 'done' || message?.status === 'failed') {
+      changed = true;
+      vscode.window.showInformationMessage(
+        `AgentMux: ${entry.target} closed "${busOneLine(entry.summary)}" as ${message.status} without a reply.`
+      );
+      continue;
+    }
+    keep.push(entry);
+    open.push({ ...entry, status: message?.status || 'pending' });
+  }
+  if (changed) await busSaveSent(provider, keep);
+  return open;
 }
 
 function busNotConfigured() {
@@ -108,7 +314,7 @@ function busNotConfigured() {
 
 // ---- commands -------------------------------------------------------------------
 
-async function busSendCommand() {
+async function busSendCommand(provider) {
   const config = readBusConfig();
   if (!config) { busNotConfigured(); return { ok: false, reason: 'not-configured' }; }
 
@@ -141,11 +347,16 @@ async function busSendCommand() {
   }
   const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   if (folder) payload.repo = path.basename(folder);
+  // Asked on behalf of the agent in front of the user: its answer comes back there.
+  const origin = await busOrigin(provider);
+  if (origin) payload.origin = { session: origin.session };
 
   try {
     const sent = await busOutbox(config, { target, summary: summary.trim(), payload });
+    await busRememberSent(provider, { id: sent?.id, target, summary, agent: origin?.agent });
+    const back = origin && busReplyMode() !== 'manual' ? ` The reply comes back to ${provider.instanceLabel(origin.agent)}.` : '';
     vscode.window.showInformationMessage(
-      `AgentMux: sent to ${target}${truncated ? ` (selection cut to ${BUS_BODY_MAX} characters)` : ''}.`
+      `AgentMux: sent to ${target}${truncated ? ` (selection cut to ${BUS_BODY_MAX} characters)` : ''}.${back}`
     );
     return { ok: true, id: sent?.id, target };
   } catch (error) {
@@ -171,7 +382,7 @@ async function busCheckInboxCommand(provider) {
   }
 
   const picked = await vscode.window.showQuickPick(messages.map((message) => ({
-    label: `$(mail) ${busOneLine(message.summary)}`,
+    label: `${message.reply_to ? '$(reply)' : '$(mail)'} ${busOneLine(message.summary)}`,
     description: `${message.sender} → ${message.target}`,
     detail: `${message.created_at} · ${message.id}`,
     message,
@@ -200,6 +411,7 @@ async function busCheckInboxCommand(provider) {
   // The scriptable send: same Pair Mode lock, dialog protection and queueing
   // as text typed in the side bar.
   const result = await provider.sendToAgent({ agent: session.id, text: busInjectionText(message) });
+  if (result?.ok && message.reply_to) await busMarkHandled(provider, message.id); // not offered again by the poll
   if (!result?.ok) {
     vscode.window.showWarningMessage(
       `AgentMux: could not hand the message to ${session.label} (${result?.message || result?.reason || 'unknown'}).`
@@ -236,11 +448,20 @@ function registerAgentBus(context, provider) {
     inboxItem.show();
     polling = true;
     try {
-      const count = (await busInbox(config)).length;
+      const messages = await busInbox(config);
+      const count = messages.length;
       inboxItem.text = `$(inbox) ${count}`;
-      inboxItem.tooltip = count
+      const lines = [count
         ? `agent-bus: ${count} pending message${count === 1 ? '' : 's'}. Click to hand one to an agent.`
-        : 'agent-bus: inbox empty';
+        : 'agent-bus: inbox empty'];
+      // The way back must never take the inbox count down with it.
+      try {
+        await busProcessReplies(provider, messages);
+        for (const entry of await busCheckSent(provider, config)) {
+          lines.push(`Waiting on ${entry.target} (${entry.status}): ${busOneLine(entry.summary).slice(0, 80)}`);
+        }
+      } catch (error) { console.error('AgentMux: agent-bus replies:', error); }
+      inboxItem.tooltip = lines.join('\n');
       inboxItem.backgroundColor = undefined;
     } catch (error) {
       // A network blip is not worth a notification every minute.
@@ -256,8 +477,11 @@ function registerAgentBus(context, provider) {
   }, BUS_POLL_MS);
   context.subscriptions.push(
     { dispose: () => clearInterval(timer) },
+    // A reply that arrived while the window was in the background is picked up
+    // as soon as the user comes back, not up to a minute later.
+    vscode.window.onDidChangeWindowState?.((state) => { if (state?.focused) refresh(); }) || { dispose: () => {} },
     vscode.commands.registerCommand('agentmux.busSend', async () => {
-      const result = await busSendCommand();
+      const result = await busSendCommand(provider);
       refresh();
       return result;
     }),
@@ -271,6 +495,7 @@ function registerAgentBus(context, provider) {
 }
 
 module.exports = {
-  registerAgentBus, readBusConfig, busInbox, busOutbox, busInjectionText, busSendCommand,
-  busCheckInboxCommand, setBusFetch,
+  registerAgentBus, readBusConfig, busInbox, busOutbox, busMessage, busInjectionText, busSendCommand,
+  busCheckInboxCommand, busProcessReplies, busCheckSent, busSentList, busRememberSent, busReplyMode, busOneLine, setBusFetch,
+  BUS_CLOUD_AGENTS, BUS_SUMMARY_MAX, BUS_PAYLOAD_MAX, BUS_BODY_MAX,
 };

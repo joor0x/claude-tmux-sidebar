@@ -4,8 +4,10 @@
 //   GET  /health                      no auth
 //   POST /outbox                      create a pending message
 //   GET  /inbox?target=&claim=&limit= list (or atomically claim) pending messages
-//   POST /ack                         mark a message done or failed
-//   POST /mcp                         the same three operations as MCP tools
+//   POST /ack                         mark a message done or failed, optionally
+//                                     answering its sender in the same call
+//   GET  /message/<id>                one message, its status and its replies
+//   POST /mcp                         the same operations as MCP tools
 //
 // Everything except /health needs `Authorization: Bearer <AGENT_BUS_TOKEN>`,
 // or `?token=` for clients that cannot set headers (a remote MCP connector URL).
@@ -31,6 +33,7 @@ interface MessageRow {
   created_at: string;
   claimed_at: string | null;
   done_at: string | null;
+  reply_to: string | null;
 }
 
 class BusError extends Error {
@@ -76,10 +79,17 @@ async function postMessage(env: Env, input: Record<string, unknown>) {
     throw new BusError(400, `payload is ${payloadJson.length} characters of JSON; the limit is ${PAYLOAD_MAX}`);
   }
 
+  // A reply names the message it answers, so the asker can match the two.
+  const replyTo = typeof input.reply_to === 'string' && input.reply_to.trim() ? input.reply_to.trim() : null;
+  if (replyTo) {
+    const asked = await env.DB.prepare('SELECT 1 FROM messages WHERE id = ?1').bind(replyTo).first();
+    if (!asked) throw new BusError(404, `reply_to: no message with id ${replyTo}`);
+  }
+
   const row = await env.DB.prepare(
-    `INSERT INTO messages (id, sender, target, status, summary, payload_json, created_at)
-     VALUES (?1, ?2, ?3, 'pending', ?4, ?5, ?6) RETURNING *`,
-  ).bind(crypto.randomUUID(), sender, target, summary, payloadJson, new Date().toISOString())
+    `INSERT INTO messages (id, sender, target, status, summary, payload_json, created_at, reply_to)
+     VALUES (?1, ?2, ?3, 'pending', ?4, ?5, ?6, ?7) RETURNING *`,
+  ).bind(crypto.randomUUID(), sender, target, summary, payloadJson, new Date().toISOString(), replyTo)
     .first<MessageRow>();
   if (!row) throw new BusError(500, 'the message was not stored');
   return present(row);
@@ -109,22 +119,85 @@ async function readInbox(env: Env, input: Record<string, unknown>) {
   return { target, claimed: claim, count: results.length, messages: results.map(present) };
 }
 
+// What a reply carries over from the request it answers, so whoever receives it
+// can route it (origin) and knows what it is about (repo, branch) without a lookup.
+const REPLY_CARRIES = ['origin', 'repo', 'branch'];
+
 async function ackMessage(env: Env, input: Record<string, unknown>) {
   const id = typeof input.id === 'string' ? input.id.trim() : '';
   if (!id) throw new BusError(400, 'id is required');
   const status = input.status === undefined ? (input.failed === true ? 'failed' : 'done') : input.status;
   if (status !== 'done' && status !== 'failed') throw new BusError(400, 'status must be "done" or "failed"');
 
-  const row = await env.DB.prepare(
+  // Optional answer for the sender, stored in the same transaction as the
+  // status change: a closed request with a result always has its reply.
+  const result = typeof input.result === 'string' ? input.result.trim() : '';
+  const resultBody = typeof input.result_body === 'string' ? input.result_body : '';
+  if (resultBody && !result) throw new BusError(400, 'result_body needs a result (the one-line summary of the answer)');
+  if (result.length > SUMMARY_MAX) {
+    throw new BusError(400, `result is ${result.length} characters; the limit is ${SUMMARY_MAX}. Put the details in result_body.`);
+  }
+
+  const now = new Date().toISOString();
+  const close = env.DB.prepare(
     `UPDATE messages SET status = ?1, done_at = ?2
      WHERE id = ?3 AND status IN ('pending', 'claimed') RETURNING *`,
-  ).bind(status, new Date().toISOString(), id).first<MessageRow>();
-  if (row) return present(row);
+  ).bind(status, now, id);
+
+  let row: MessageRow | null | undefined;
+  let reply: { id: string; target: string } | null = null;
+  if (result) {
+    const asked = await env.DB.prepare('SELECT * FROM messages WHERE id = ?1').bind(id).first<MessageRow>();
+    if (!asked) throw new BusError(404, `no message with id ${id}`);
+    const payload: Record<string, unknown> = { status };
+    if (resultBody) payload.body = resultBody;
+    try {
+      const original = JSON.parse(asked.payload_json) as Record<string, unknown>;
+      for (const key of REPLY_CARRIES) {
+        if (original && original[key] !== undefined) payload[key] = original[key];
+      }
+    } catch { /* an unreadable payload carries nothing over */ }
+    const payloadJson = JSON.stringify(payload);
+    if (payloadJson.length > PAYLOAD_MAX) {
+      throw new BusError(400, `the reply is ${payloadJson.length} characters of JSON; the limit is ${PAYLOAD_MAX}. Shorten result_body.`);
+    }
+    const replier = input.sender ?? input.from;
+    const sender = replier === undefined ? asked.target : agentName(replier, 'sender');
+    const replyId = crypto.randomUUID();
+    // The insert runs first and only when the update after it will succeed;
+    // D1 runs a batch as one transaction.
+    const [inserted, closed] = await env.DB.batch<MessageRow>([
+      env.DB.prepare(
+        `INSERT INTO messages (id, sender, target, status, summary, payload_json, created_at, reply_to)
+         SELECT ?1, ?2, ?3, 'pending', ?4, ?5, ?6, ?7
+         WHERE EXISTS (SELECT 1 FROM messages WHERE id = ?7 AND status IN ('pending', 'claimed'))`,
+      ).bind(replyId, sender, asked.sender, result, payloadJson, now, id),
+      close,
+    ]);
+    row = closed?.results?.[0];
+    if (row && inserted?.meta?.changes) reply = { id: replyId, target: asked.sender };
+  } else {
+    row = await close.first<MessageRow>();
+  }
+  if (row) return { ...present(row), reply };
 
   const existing = await env.DB.prepare('SELECT status FROM messages WHERE id = ?1').bind(id)
     .first<{ status: string }>();
   if (!existing) throw new BusError(404, `no message with id ${id}`);
   throw new BusError(409, `message ${id} is already ${existing.status}`);
+}
+
+// One message with its replies, oldest first: how a sender follows up on a
+// request without claiming anything.
+async function getMessage(env: Env, input: Record<string, unknown>) {
+  const id = typeof input.id === 'string' ? input.id.trim() : '';
+  if (!id) throw new BusError(400, 'id is required');
+  const row = await env.DB.prepare('SELECT * FROM messages WHERE id = ?1').bind(id).first<MessageRow>();
+  if (!row) throw new BusError(404, `no message with id ${id}`);
+  const { results } = await env.DB.prepare(
+    'SELECT * FROM messages WHERE reply_to = ?1 ORDER BY created_at ASC LIMIT 20',
+  ).bind(id).all<MessageRow>();
+  return { ...present(row), replies: results.map(present) };
 }
 
 // ---- auth ----------------------------------------------------------------------
@@ -203,6 +276,7 @@ const TOOLS = [
         target: agentProp('Who should receive it, or "any"'),
         summary: { type: 'string', maxLength: SUMMARY_MAX, description: `What is being asked or reported, at most ${SUMMARY_MAX} characters.` },
         payload: { type: 'object', description: `Optional details, at most ${PAYLOAD_MAX} characters as JSON.` },
+        reply_to: { type: 'string', description: 'The id of the message this one answers. Prefer bus_ack_message with result, which answers and closes in one call.' },
       },
       required: ['sender', 'target', 'summary'],
     },
@@ -210,16 +284,30 @@ const TOOLS = [
   },
   {
     name: 'bus_ack_message',
-    description: 'Mark a message as done, or as failed, once it has been handled.',
+    description: 'Close a message you handled as done, or as failed. Pass result to answer its sender in the same call: '
+      + 'say what was done and where (branch, commit, PR), or why it could not be done.',
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string', description: 'The message id.' },
         status: { type: 'string', enum: ['done', 'failed'], description: 'Default done.' },
+        result: { type: 'string', maxLength: SUMMARY_MAX, description: `The answer for the sender in one or two sentences, at most ${SUMMARY_MAX} characters. It is delivered to them as a reply.` },
+        result_body: { type: 'string', description: 'Optional longer details for the reply. Needs result. Never secrets or full logs.' },
+        sender: agentProp('Who is answering. Default: the agent the message was addressed to'),
       },
       required: ['id'],
     },
     run: ackMessage,
+  },
+  {
+    name: 'bus_get_message',
+    description: 'Look up one message by id: its status (pending, claimed, done, failed) and the replies it has received. Changes nothing.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'The message id.' } },
+      required: ['id'],
+    },
+    run: getMessage,
   },
 ];
 
@@ -248,9 +336,11 @@ async function handleRpc(env: Env, message: unknown): Promise<object | null> {
       return rpcResult(id, {
         protocolVersion: MCP_VERSIONS.includes(asked) ? asked : MCP_VERSIONS[0],
         capabilities: { tools: {} },
-        serverInfo: { name: 'agent-bus', version: '0.1.0' },
+        serverInfo: { name: 'agent-bus', version: '0.2.0' },
         instructions: 'Asynchronous message bus between agents. Read your inbox with bus_read_inbox, '
-          + 'send with bus_post_message, and close every claimed message with bus_ack_message.',
+          + 'send with bus_post_message, and close every claimed message with bus_ack_message. '
+          + 'When the sender expects an answer, give it in that same call as result (and result_body): '
+          + 'it reaches them as a reply linked to their request. Follow a request you sent with bus_get_message.',
       });
     }
     case 'ping':
@@ -312,6 +402,9 @@ export default {
       if (route === 'POST /outbox') return json(await postMessage(env, await bodyObject(request)), 201);
       if (route === 'GET /inbox') return json(await readInbox(env, Object.fromEntries(url.searchParams)));
       if (route === 'POST /ack') return json(await ackMessage(env, await bodyObject(request)));
+      if (request.method === 'GET' && /^\/message\/[^/]+$/.test(path)) {
+        return json(await getMessage(env, { id: decodeURIComponent(path.slice('/message/'.length)) }));
+      }
       return json({ error: 'not found' }, 404);
     } catch (error) {
       if (error instanceof BusError) return json({ error: error.message }, error.status);

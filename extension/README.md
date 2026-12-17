@@ -401,7 +401,17 @@ Optional. [agent-bus](https://github.com/joor0x/claude-tmux-sidebar#agent-bus) i
 - **AgentMux: Send to Cloud (agent-bus)…** (`agentmux.busSend`, also the `$(cloud-upload)` status bar button). Pick `duet` or `dots`, then type the message; it is pre-filled with the editor selection. A long or multi-line selection travels as the message body and the box holds the summary (max 300 characters).
 - **AgentMux: Check agent-bus inbox…** (`agentmux.busCheckInbox`, also the `$(inbox) N` status bar count). Lists the pending messages for `claude`, `codex` and `agy` without claiming them. Pick one, pick a running Claude, Codex or Antigravity session, and AgentMux types a prompt asking that agent to claim and process the message with the `agent-bus` skill. The usual send rules apply: nothing is typed into an agent that is waiting on a dialog, or past the Pair Mode lock.
 
-The count refreshes once a minute while the window is focused. Without the config file there are no status bar items and no network requests.
+The count refreshes once a minute while the window is focused, and when the window regains focus. Without the config file there are no status bar items and no network requests.
+
+**Replies come back to the session that asked.** A request records the tmux session it was sent for: the active agent for *Send to Cloud*, the agent's own session when it sends with the `agent-bus` skill. When the cloud agent answers (by closing the request with a result), AgentMux finds that session in this window and, depending on `claudeTmux.busDeliverReplies`:
+
+| Value | What happens |
+|---|---|
+| `manual` | Nothing: the reply only raises the inbox count. |
+| `notify` (default) | A notification shows the reply's summary with a **Hand to <agent>** button. |
+| `auto` | The reply is handed over as soon as the agent is back at the prompt. Never over a dialog, mid-turn or past the Pair Mode lock; it is retried on the next refresh. |
+
+Handing over types one line with the reply's id and summary; the agent claims the content itself through the skill. A reply for a session in another window is left to that window. The inbox tooltip lists the requests still waiting (`Waiting on duet (claimed): …`), and you are told when one is closed without an answer. This needs a Worker with reply support: see [Requests and replies](https://github.com/joor0x/claude-tmux-sidebar#requests-and-replies).
 
 ## Git Worktree Isolation
 

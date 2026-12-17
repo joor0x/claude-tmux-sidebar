@@ -7,7 +7,9 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "db:init": "wrangler d1 execute agent-bus --remote --file=schema.sql",
-    "db:init:local": "wrangler d1 execute agent-bus --local --file=schema.sql"
+    "db:init:local": "wrangler d1 execute agent-bus --local --file=schema.sql",
+    "db:migrate": "wrangler d1 execute agent-bus --remote --file=migrations/0001_reply_to.sql",
+    "db:migrate:local": "wrangler d1 execute agent-bus --local --file=migrations/0001_reply_to.sql"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250101.0",

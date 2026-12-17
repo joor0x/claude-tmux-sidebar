@@ -13,6 +13,7 @@ could not be reached, 2 bad usage or missing configuration.
 import argparse
 import json
 import os
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -87,6 +88,22 @@ def request(method, path, query=None, body=None):
         fail(f"cannot reach the bus: {getattr(exc, 'reason', exc)}")
 
 
+def tmux_session():
+    """The tmux session this process runs in, or None outside tmux."""
+    pane = os.environ.get("TMUX_PANE")
+    if not os.environ.get("TMUX") or not pane:
+        return None
+    try:
+        out = subprocess.run(
+            ["tmux", "display-message", "-p", "-t", pane, "#{session_name}"],
+            capture_output=True, text=True, timeout=2, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    name = out.stdout.strip()
+    return name if out.returncode == 0 and name and len(name) <= 200 else None
+
+
 def cmd_pull(args):
     query = {"target": args.target, "claim": "true" if args.claim else "false", "limit": args.limit}
     if args.id:
@@ -100,23 +117,68 @@ def cmd_push(args):
         fail("--summary is empty", 2)
     if len(summary) > SUMMARY_MAX:
         fail(f"--summary is {len(summary)} characters; the limit is {SUMMARY_MAX}", 2)
+    reply = {"reply_to": args.reply_to} if args.reply_to else {}
     payload = {}
     for key in ("body", "repo", "branch"):
         value = getattr(args, key)
         if value:
             payload[key] = value
+    # Where the answer should come back to: AgentMux routes a reply to the tmux
+    # session that asked.
+    session = tmux_session()
+    if session:
+        payload["origin"] = {"session": session}
     size = len(json.dumps(payload))
     if size > PAYLOAD_MAX:
         fail(f"the payload is {size} characters of JSON; the limit is {PAYLOAD_MAX}. Summarise instead of pasting.", 2)
     return request(
         "POST",
         "/outbox",
-        body={"sender": args.sender, "target": args.to, "summary": summary, "payload": payload},
+        body={"sender": args.sender, "target": args.to, "summary": summary, "payload": payload, **reply},
     )
 
 
 def cmd_ack(args):
-    return request("POST", "/ack", body={"id": args.id, "status": "failed" if args.failed else "done"})
+    status = "failed" if args.failed else "done"
+    result = (args.result or "").strip()
+    if args.result_body and not result:
+        fail("--result-body needs --result (the one-line summary of the answer)", 2)
+    if len(result) > SUMMARY_MAX:
+        fail(f"--result is {len(result)} characters; the limit is {SUMMARY_MAX}. Put the details in --result-body.", 2)
+    body = {"id": args.id, "status": status}
+    if not result:
+        return request("POST", "/ack", body=body)
+
+    body["result"] = result
+    if args.result_body:
+        body["result_body"] = args.result_body
+    if args.sender:
+        body["sender"] = args.sender
+    closed = request("POST", "/ack", body=body)
+    if isinstance(closed, dict) and closed.get("reply"):
+        return closed
+    # A bus deployed before replies existed closes the message and drops the
+    # result without saying so: send it as an ordinary message instead.
+    payload = {"status": status}
+    if args.result_body:
+        payload["body"] = args.result_body
+    sent = request(
+        "POST",
+        "/outbox",
+        body={
+            "sender": args.sender or closed.get("target") or "any",
+            "target": closed.get("sender") or "any",
+            "summary": result,
+            "payload": payload,
+            "reply_to": args.id,
+        },
+    )
+    closed["reply"] = {"id": sent.get("id"), "target": sent.get("target")}
+    return closed
+
+
+def cmd_status(args):
+    return request("GET", "/message/" + urllib.parse.quote(args.id, safe=""))
 
 
 def main(argv=None):
@@ -137,12 +199,20 @@ def main(argv=None):
     push.add_argument("--body", help="longer details")
     push.add_argument("--repo")
     push.add_argument("--branch")
+    push.add_argument("--reply-to", help="the id of the message this one answers")
     push.set_defaults(func=cmd_push)
 
     ack = sub.add_parser("ack", help="mark a message done (or failed)")
     ack.add_argument("--id", required=True)
     ack.add_argument("--failed", action="store_true")
+    ack.add_argument("--result", help=f"answer the sender in the same call, at most {SUMMARY_MAX} characters")
+    ack.add_argument("--result-body", help="longer details for the answer (needs --result)")
+    ack.add_argument("--from", dest="sender", help="who is answering (default: whoever the message was addressed to)")
     ack.set_defaults(func=cmd_ack)
+
+    status = sub.add_parser("status", help="look up a message you sent: its status and its replies")
+    status.add_argument("--id", required=True)
+    status.set_defaults(func=cmd_status)
 
     args = parser.parse_args(argv)
     print(json.dumps(args.func(args), indent=2, ensure_ascii=False))

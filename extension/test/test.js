@@ -5,6 +5,11 @@ const path = require('path');
 const vm = require('vm');
 
 const root = path.resolve(__dirname, '..');
+// The machine running the tests may have agent-bus configured: nothing here
+// may read that configuration, let alone reach that bus.
+process.env.XDG_CONFIG_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-xdg-'));
+delete process.env.AGENT_BUS_URL;
+delete process.env.AGENT_BUS_TOKEN;
 const workspace = root;
 const calls = [];
 const messages = [];
@@ -3816,6 +3821,7 @@ async function run() {
   {
     const {
       readBusConfig, busInbox, busOutbox, busInjectionText, busSendCommand, busCheckInboxCommand, setBusFetch,
+      busProcessReplies, busCheckSent, busSentList,
     } = internals;
     // Values come from the extension's vm context, so compare by shape, not prototype.
     const busSame = (actual, expected, message) => assert.strictEqual(JSON.stringify(actual), JSON.stringify(expected), message);
@@ -3899,7 +3905,99 @@ async function run() {
       assert.strictEqual(posted.target, 'dots');
       assert.strictEqual(posted.summary, 'please review');
 
+      // ---- the way back -----------------------------------------------------------
+      // A request sent while an agent is in front of the user names that agent's
+      // tmux session, and is remembered so its answer can be followed.
+      const backProvider = makeProvider();
+      const backSent = [];
+      backProvider.sendToAgent = async (args) => { backSent.push(args); return { ok: true, agent: args.agent }; };
+      backProvider.agentState.claude.present = true;
+      backProvider.agentState.claude.status = 'idle';
+      backProvider.activeAgent = 'claude';
+      const claudeSession = await backProvider.sessionNameForInstance('claude');
+      vscode.window.showQuickPick = async () => 'duet';
+      calls.length = 0;
+      const asked = await busSendCommand(backProvider);
+      assert.strictEqual(asked.ok, true);
+      busSame(JSON.parse(calls[0].init.body).payload.origin, { session: claudeSession },
+        'the request carries the session its answer should come back to');
+      busSame(busSentList(backProvider).map((e) => [e.id, e.target, e.agent]), [['new1', 'duet', 'claude']]);
+
+      const reply = {
+        id: 'r1', reply_to: 'new1', sender: 'duet', target: 'human', summary: 'done\nin PR 7',
+        payload: { origin: { session: claudeSession } }, created_at: '2026-01-04',
+      };
+      assert.strictEqual(busInjectionText(reply),
+        'Usa el skill agent-bus para reclamar y procesar la respuesta r1 de duet a la petición new1 '
+        + '(dirigido a human: reclámalo con --target human): "done in PR 7"',
+        'a reply addressed to the human tells the agent which inbox to claim it from');
+      assert.ok(!busInjectionText({ ...reply, sender: 'x"; rm -rf', target: 'a b', reply_to: 'n$(1)' }).match(/rm -rf|\$\(|a b/),
+        'names and ids from the bus are reduced to their alphabets before being typed');
+
+      // manual: nothing happens. Not ours: nothing happens.
+      const plain = { id: 'm1', sender: 'duet', target: 'claude', summary: 'unrelated', created_at: '2026-01-05' };
+      const elsewhere = { ...reply, id: 'r2', payload: { origin: { session: 'some-other-window' } } };
+      busSame(await busProcessReplies(backProvider, [reply], 'manual'), { delivered: [], offered: [], waiting: [] });
+      busSame(await busProcessReplies(backProvider, [plain, elsewhere], 'auto'), { delivered: [], offered: [], waiting: [] },
+        'a message that is not a reply, or a reply for another window\'s session, is left in the inbox');
+      assert.strictEqual(backSent.length, 0);
+
+      // auto: only at the prompt, and once.
+      const savedInfo = vscode.window.showInformationMessage;
+      const notes = [];
+      let noteAnswer;
+      vscode.window.showInformationMessage = async (...a) => { notes.push(a); return typeof noteAnswer === 'function' ? noteAnswer(...a) : noteAnswer; };
+      try {
+        backProvider.agentState.claude.status = 'working';
+        busSame((await busProcessReplies(backProvider, [reply], 'auto')).waiting, ['r1'], 'a busy agent is not typed into');
+        assert.strictEqual(backSent.length, 0);
+        assert.strictEqual(notes.length, 1, 'the user is told the reply is waiting');
+        await busProcessReplies(backProvider, [reply], 'auto');
+        assert.strictEqual(notes.length, 1, 'and told once');
+        backProvider.agentState.claude.status = 'idle';
+        busSame((await busProcessReplies(backProvider, [reply], 'auto')).delivered, ['r1']);
+        busSame(backSent, [{ agent: 'claude', text: busInjectionText(reply) }], 'the reply goes to the session that asked');
+        busSame(await busProcessReplies(backProvider, [reply], 'auto'), { delivered: [], offered: [], waiting: [] },
+          'a delivered reply is not delivered again while it waits to be claimed');
+
+        // notify: offered once; delivered only when the user says so. A reply
+        // without an origin finds its session through the remembered request.
+        const bare = { ...reply, id: 'r3', payload: {} };
+        notes.length = 0;
+        backSent.length = 0;
+        noteAnswer = (_text, action) => action;
+        busSame((await busProcessReplies(backProvider, [bare], 'notify')).offered, ['r3']);
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.match(notes[0][1], /^Hand to /);
+        busSame(backSent.map((m) => m.agent), ['claude']);
+        noteAnswer = undefined;
+        const later = { ...reply, id: 'r4' };
+        await busProcessReplies(backProvider, [later], 'notify');
+        busSame(await busProcessReplies(backProvider, [later], 'notify'), { delivered: [], offered: [], waiting: ['r4'] },
+          'a dismissed offer is not repeated; the reply stays in the inbox');
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.strictEqual(backSent.length, 1);
+
+        // Following a sent request: open ones are reported, an answered one is
+        // no longer asked about, one closed without an answer is announced.
+        let lookup = { status: 'claimed', replies: [] };
+        setBusFetch(async (url) => ({ ok: true, status: 200, json: async () => (/\/message\/new1$/.test(url) ? lookup : {}) }));
+        busSame((await busCheckSent(backProvider, readBusConfig())).map((e) => [e.id, e.status]), [['new1', 'claimed']]);
+        lookup = { status: 'done', replies: [{ id: 'r1' }] };
+        busSame(await busCheckSent(backProvider, readBusConfig()), []);
+        assert.strictEqual(busSentList(backProvider)[0].answered, true);
+        backProvider.context.workspaceState.update('agentmux.busSent', [{ id: 'new1', target: 'duet', summary: 'x', agent: 'claude', at: Date.now() }]);
+        lookup = { status: 'failed', replies: [] };
+        notes.length = 0;
+        busSame(await busCheckSent(backProvider, readBusConfig()), []);
+        assert.match(notes[0][0], /duet closed "x" as failed without a reply/);
+        busSame(busSentList(backProvider), []);
+      } finally {
+        vscode.window.showInformationMessage = savedInfo;
+      }
+
       const busPkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+      assert.deepStrictEqual(busPkg.contributes.configuration.properties['claudeTmux.busDeliverReplies'].enum, ['manual', 'notify', 'auto']);
       const busCommands = busPkg.contributes.commands.map((c) => c.command);
       assert.ok(busCommands.includes('agentmux.busSend') && busCommands.includes('agentmux.busCheckInbox'));
     } finally {

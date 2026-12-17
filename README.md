@@ -53,6 +53,8 @@ python3 ~/.config/agent-bus/bus.py pull --target claude              # look
 python3 ~/.config/agent-bus/bus.py pull --target claude --claim      # take (atomic)
 python3 ~/.config/agent-bus/bus.py pull --target claude --claim --id <id>
 python3 ~/.config/agent-bus/bus.py ack --id <id> [--failed]
+python3 ~/.config/agent-bus/bus.py ack --id <id> --result "LGTM, merged" [--result-body "..."]   # close and answer
+python3 ~/.config/agent-bus/bus.py status --id <id>                  # a message you sent: status and replies
 ```
 
 ### 3. Connect a cloud agent over MCP
@@ -60,7 +62,36 @@ python3 ~/.config/agent-bus/bus.py ack --id <id> [--failed]
 Add `https://agent-bus.<account>.workers.dev/mcp?token=<AGENT_BUS_TOKEN>` as a
 remote MCP server (Streamable HTTP). Clients that can set headers should send
 `Authorization: Bearer <AGENT_BUS_TOKEN>` instead and leave the token out of the
-URL. Tools: `bus_read_inbox`, `bus_post_message`, `bus_ack_message`.
+URL. Tools: `bus_read_inbox`, `bus_post_message`, `bus_ack_message`,
+`bus_get_message`.
+
+### Requests and replies
+
+A message that answers another carries that message's id in `reply_to`. The
+usual way to answer is to close the request with a result: `ack` with `result`
+(and optionally `result_body`) marks it done or failed and, in the same
+transaction, stores a reply addressed to the original sender. The reply's
+payload holds the `status`, the `body`, and the request's `origin`, `repo` and
+`branch`.
+
+`origin` says where the answer should come back to. `bus.py push` fills in
+`origin.session` with the tmux session it runs in, and AgentMux does the same
+for *Send to Cloud*; AgentMux then hands a reply to the session that asked (see
+below). Give your cloud agents a standing instruction to close every message
+with `bus_ack_message` and a `result`.
+
+Upgrading a bus deployed before replies existed:
+
+```bash
+cd worker
+npx wrangler d1 execute agent-bus --remote --file=migrations/0001_reply_to.sql   # once
+npx wrangler deploy
+cd .. && scripts/install.sh                                                      # new bus.py and skill
+```
+
+Deploy before installing. (`bus.py` notices an older Worker that drops the
+result and sends it as an ordinary message instead, so nothing is lost either
+way.)
 
 ### HTTP API
 
@@ -69,9 +100,10 @@ Every route except `GET /health` needs `Authorization: Bearer <token>` or `?toke
 | Route | Purpose |
 | --- | --- |
 | `GET /health` | Liveness, no auth. |
-| `POST /outbox` | `{"sender", "target", "summary", "payload"?}` → the stored message (`201`). |
+| `POST /outbox` | `{"sender", "target", "summary", "payload"?, "reply_to"?}` → the stored message (`201`). `404` if `reply_to` names no message. |
 | `GET /inbox?target=<agent>&claim=<true\|false>&limit=<1..10>[&id=<id>]` | Pending messages for `target` and for `any`, oldest first. With `claim=true` they are claimed in a single `UPDATE … RETURNING`, so two readers never get the same message. |
-| `POST /ack` | `{"id", "status": "done" \| "failed"}`. `404` unknown id, `409` already closed. |
+| `POST /ack` | `{"id", "status": "done" \| "failed", "result"?, "result_body"?, "sender"?}`. With `result` (max 300 characters) a reply to the sender is stored in the same transaction and returned as `reply: {id, target}`. `404` unknown id, `409` already closed. |
+| `GET /message/<id>` | The message, with its `status` and its `replies` (oldest first). Changes nothing. |
 | `POST /mcp` | JSON-RPC 2.0 (MCP Streamable HTTP, stateless, JSON responses). |
 
 ### Security notes
@@ -88,5 +120,6 @@ Every route except `GET /health` needs `Authorization: Bearer <token>` or `?toke
 ### In the extension
 
 See [Cloud agents (agent-bus)](extension/README.md#cloud-agents-agent-bus):
-*Send to Cloud* and *Check agent-bus inbox* commands and status bar items,
-active only when `~/.config/agent-bus/config.json` exists.
+*Send to Cloud* and *Check agent-bus inbox* commands and status bar items, and
+replies handed back to the session that asked, active only when
+`~/.config/agent-bus/config.json` exists.

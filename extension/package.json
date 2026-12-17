@@ -766,6 +766,17 @@
           "default": true,
           "description": "Exchange handoff briefings, acknowledgements and arbiter answers through .claude/agentmux/ files instead of pasting/scraping the terminal (pane markers remain the automatic fallback). .claude stays the only coordination medium between the agents."
         },
+        "claudeTmux.busDeliverReplies": {
+          "type": "string",
+          "enum": ["manual", "notify", "auto"],
+          "enumDescriptions": [
+            "Replies only show up in the agent-bus inbox count; you hand them over yourself.",
+            "A notification offers to hand the reply to the session that asked.",
+            "The reply is handed to the session that asked as soon as it is back at the prompt."
+          ],
+          "default": "notify",
+          "description": "What happens when a cloud agent (duet, dots) answers a request sent over agent-bus from one of this window's agents. Only the reply's id and one-line summary are typed into the session; the agent claims the content itself with the agent-bus skill. Has no effect unless agent-bus is configured."
+        },
         "claudeTmux.arbiterTimeoutSeconds": {
           "type": "number",
           "default": 180,
