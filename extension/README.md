@@ -411,6 +411,12 @@ The count refreshes once a minute while the window is focused, and when the wind
 | `notify` (default) | A notification shows the reply's summary with a **Hand to <agent>** button. |
 | `auto` | The reply is handed over as soon as the agent is back at the prompt. Never over a dialog, mid-turn or past the Pair Mode lock; it is retried on the next refresh. |
 
+**Cloud Handoff.** With agent-bus configured, `duet (cloud)` and `dots (cloud)` appear as targets in the [Handoff](#pair-mode) dialog. The flow is the same as between local agents: the source agent writes the briefing (told that its reader only sees what is pushed), you review and edit it, and pick *Continue*, *Review only* or *Review & Fix*. **Send handoff** then posts one bus message with the briefing, repository, branch and commit instead of typing into a pane. Differences from a local handoff:
+
+- Nothing changes hands: there is no acknowledgement to wait for and the Pair Mode writer stays where it was. The cloud agent's answer comes back to the source session as a reply (above).
+- The review step warns when the branch has unpushed commits, was never pushed, or the tree has uncommitted changes. It does not block: a briefing that stands on its own can still be sent.
+- The message must fit the bus (8,000 characters as JSON), so the briefing carries no diff hunks or task list, and a longer text is refused with the number of characters to cut.
+
 Handing over types one line with the reply's id and summary; the agent claims the content itself through the skill. A reply for a session in another window is left to that window. The inbox tooltip lists the requests still waiting (`Waiting on duet (claimed): …`), and you are told when one is closed without an answer. This needs a Worker with reply support: see [Requests and replies](https://github.com/joor0x/claude-tmux-sidebar#requests-and-replies).
 
 ## Git Worktree Isolation

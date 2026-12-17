@@ -15,6 +15,20 @@ const { tmux } = require('../tmux');
 const { normalizedWorkspace } = require('../agents');
 const { extractMarkedBlock, sourceHandoffPrompt, findingsPrompt } = require('../handoff-prompts');
 const { paneIdentity, identityMatches, agentSessionInfo } = require('../launch');
+const {
+  readBusConfig, busOutbox, busRememberSent, busReplyMode, busOneLine,
+  BUS_CLOUD_AGENTS, BUS_SUMMARY_MAX, BUS_PAYLOAD_MAX,
+} = require('../agentBus');
+
+// A cloud agent as a handoff peer. It is not an instance: there is no pane to
+// type into, no readiness to check and no acknowledgement to watch for. The
+// briefing travels over agent-bus and the answer comes back as a bus reply.
+const CLOUD_PREFIX = 'cloud:';
+const CLOUD_AUTHORED_MAX = 4000;  // the whole message must fit the bus payload
+function cloudAgent(id) {
+  const name = typeof id === 'string' && id.startsWith(CLOUD_PREFIX) ? id.slice(CLOUD_PREFIX.length) : '';
+  return BUS_CLOUD_AGENTS.includes(name) ? name : null;
+}
 
 module.exports = {
   // ---- .claude/agentmux file channel ------------------------------------------
@@ -161,13 +175,49 @@ module.exports = {
   },
 
   // Handoff peers for `source`: present instances first (including sibling
-  // instances of the same CLI), then non-running base agent types.
+  // instances of the same CLI), then non-running base agent types, then the
+  // cloud agents when agent-bus is configured.
   handoffCandidates(source) {
     const others = this.instanceIds().filter((agent) => agent !== source);
     return [
       ...others.filter((agent) => this.agentState[agent]?.present),
       ...others.filter((agent) => !this.agentState[agent]?.present),
+      ...(readBusConfig() ? BUS_CLOUD_AGENTS.map((name) => `${CLOUD_PREFIX}${name}`) : []),
     ];
+  },
+
+  handoffPeerLabel(id) {
+    const cloud = cloudAgent(id);
+    return cloud ? `${cloud} (cloud)` : this.instanceLabel(id);
+  },
+
+  // What a cloud agent can actually reach: the remote, and whether the work it
+  // is being handed has been pushed there.
+  async cloudRepositoryFacts(gitCwd) {
+    const [remote, upstream, ahead, dirty, head] = await Promise.all([
+      runFile('git', ['remote', 'get-url', 'origin'], gitCwd),
+      runFile('git', ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'], gitCwd),
+      runFile('git', ['rev-list', '--count', '@{upstream}..HEAD'], gitCwd),
+      runFile('git', ['status', '--porcelain'], gitCwd),
+      runFile('git', ['rev-parse', 'HEAD'], gitCwd),
+    ]);
+    const facts = {
+      // Credentials embedded in a remote URL must never leave the machine.
+      remote: remote.ok ? remote.out.trim().replace(/^(\w+:\/\/)[^/@]+@/, '$1') : '',
+      upstream: upstream.ok ? upstream.out.trim() : '',
+      ahead: ahead.ok ? Number(ahead.out.trim()) || 0 : 0,
+      dirty: dirty.ok ? dirty.out.split('\n').filter((line) => line.trim()).length : 0,
+      commit: head.ok ? head.out.trim() : '',
+    };
+    const missing = [];
+    if (!facts.remote) missing.push('this repository has no "origin" remote');
+    else if (!facts.upstream) missing.push('the branch has never been pushed');
+    else if (facts.ahead) missing.push(`${facts.ahead} commit${facts.ahead === 1 ? ' is' : 's are'} not pushed`);
+    if (facts.dirty) missing.push(`${facts.dirty} file${facts.dirty === 1 ? ' has' : 's have'} uncommitted changes`);
+    facts.warning = missing.length
+      ? `A cloud agent only sees what is pushed: ${missing.join(', and ')}. Push first, or send anyway if the briefing stands on its own.`
+      : '';
+    return facts;
   },
 
   updateHandoffDetails(message) {
@@ -203,7 +253,8 @@ module.exports = {
     }
     // The details step may have re-pointed the handoff at another agent.
     if (!transaction.lockedTarget && message.target && message.target !== transaction.target) {
-      if (!this.hasInstance(message.target) || message.target === transaction.source) {
+      const reachable = cloudAgent(message.target) ? !!readBusConfig() : this.hasInstance(message.target);
+      if (!reachable || message.target === transaction.source) {
         return this.returnHandoffToDetails(transaction, 'Pick a valid agent to hand off to.');
       }
       transaction.target = message.target;
@@ -216,12 +267,15 @@ module.exports = {
     });
 
     const { source, target, id } = transaction;
+    const cloud = cloudAgent(target);
     const sourceLabel = this.instanceLabel(source);
-    const targetLabel = this.instanceLabel(target);
+    const targetLabel = this.handoffPeerLabel(target);
     if (!this.agentState[source]?.present || ['working', 'needs-input'].includes(this.agentState[source].status)) {
       return this.returnHandoffToDetails(transaction, `${sourceLabel} must be back at its prompt before creating the handoff.`);
     }
-    if (!this.agentState[target]?.present) {
+    if (cloud) {
+      if (!readBusConfig()) return this.returnHandoffToDetails(transaction, 'agent-bus is not configured.');
+    } else if (!this.agentState[target]?.present) {
       const choice = await vscode.window.showInformationMessage(
         `Start ${targetLabel} before preparing the handoff?`,
         { modal: true }, 'Start and continue'
@@ -237,7 +291,7 @@ module.exports = {
       }
       this.switchAgent(source);
     }
-    if (['working', 'needs-input'].includes(this.agentState[target].status)) {
+    if (!cloud && ['working', 'needs-input'].includes(this.agentState[target].status)) {
       return this.returnHandoffToDetails(transaction, `${targetLabel} must be back at its prompt before creating the handoff.`);
     }
 
@@ -253,7 +307,11 @@ module.exports = {
       fs.promises.unlink(draftFile).catch(() => {});
     }
     const prompt = (transaction.findings ? findingsPrompt : sourceHandoffPrompt)(
-      source, target, id, transaction.details, sourceLabel, targetLabel
+      source, target, id, transaction.details, sourceLabel, targetLabel,
+      cloud ? [
+        `${targetLabel} is a cloud agent: it cannot see this machine, only what has been pushed to the remote. Refer to files by repository path and say which branch and commit hold the work; do not rely on uncommitted or unpushed state.`,
+        `Keep the whole handoff under ${CLOUD_AUTHORED_MAX} characters: it travels as one short message.`,
+      ] : []
     );
     let sourceReady = false;
     const requested = await this.withInputSuspended(source, async () => {
@@ -335,7 +393,10 @@ module.exports = {
       todoFile,
       verify: await this.runHandoffVerify(cwd),
       resume: resumePointers.join(', '),
+      name: path.basename(gitCwd),
+      cloud: cloud ? await this.cloudRepositoryFacts(gitCwd) : null,
     };
+    if (this.handoff !== transaction) return;
     transaction.texts = {
       continue: this.composeHandoffText(transaction, 'continue'),
       reviewOnly: this.composeHandoffText(transaction, 'reviewOnly'),
@@ -350,6 +411,7 @@ module.exports = {
         continue: transaction.texts.continue,
         reviewOnly: transaction.texts.reviewOnly,
         reviewFix: transaction.texts.reviewFix,
+        warning: transaction.repository.cloud?.warning || '',
       });
     }
   },
@@ -377,7 +439,31 @@ module.exports = {
       reviewFix: 'Review & Fix: inspect changes, run relevant tests, fix confirmed issues without undoing valid work, and verify the result.',
     }[mode];
     const srcLabel = this.instanceLabel(transaction.source);
-    const dstLabel = this.instanceLabel(transaction.target);
+    const dstLabel = this.handoffPeerLabel(transaction.target);
+    if (cloudAgent(transaction.target)) {
+      // No pane, no local files, no acknowledgement token: a short message that
+      // stands on its own, with what the recipient can reach and how to answer.
+      const facts = repo.cloud || {};
+      let authored = String(transaction.authored || '');
+      if (authored.length > CLOUD_AUTHORED_MAX) authored = `${authored.slice(0, CLOUD_AUTHORED_MAX)}\n… (truncated)`;
+      const pushed = !facts.upstream ? 'not pushed'
+        : `${facts.upstream}${facts.ahead ? `, ${facts.ahead} local commit(s) not pushed` : ''}`;
+      return [
+        `Handoff from ${srcLabel} (local) to ${dstLabel}.`,
+        '',
+        `Briefing authored by ${srcLabel}:`,
+        authored,
+        ...(details.trim() ? ['', 'Additional details from the user:', details] : []),
+        '',
+        'Repository:',
+        `- ${repo.name}${facts.remote ? ` (${facts.remote})` : ''}`,
+        `- Branch ${repo.branch} at ${facts.commit || repo.head}; remote: ${pushed}`,
+        ...(facts.dirty ? [`- ${facts.dirty} file(s) had uncommitted local changes you cannot see`] : []),
+        '',
+        modeInstruction,
+        'When you are finished, close this message with a result: what you did and where (branch, commit, PR), or why you could not. That result is delivered back to the agent that asked.',
+      ].join('\n');
+    }
     // Two agents in different folders read every relative path differently, so
     // the briefing says where its author was standing.
     const srcCwd = this.instanceCwd(transaction.source);
@@ -448,6 +534,7 @@ module.exports = {
     if (text.split(/\r?\n/).some((line) => line.trim() === ackMarker)) {
       return this.postHandoffResult(false, 'Remove the acknowledgement marker from the handoff text and try again.');
     }
+    if (cloudAgent(target)) return this.sendCloudHandoff(transaction, mode, text);
     if (['working', 'needs-input'].includes(this.agentState[source].status)
       || ['working', 'needs-input'].includes(this.agentState[target].status)) {
       return this.postHandoffResult(false, 'An agent is no longer ready. Return every participant to its prompt, then send again.');
@@ -528,6 +615,64 @@ module.exports = {
     this.setSize(this.cols, this.rows);
     if (this.view) this.view.webview.postMessage({ type: 'handoffAwaitingAck', id, target });
     this.waitForHandoffAck(transaction, 30000);
+  },
+
+  // The cloud leg of confirmHandoff: one bus message instead of a paste, and
+  // nothing to wait for. The transaction ends here; ownership stays with the
+  // source, which is also where the answer is routed when it arrives.
+  async sendCloudHandoff(transaction, mode, text) {
+    const { id, source, target } = transaction;
+    const name = cloudAgent(target);
+    const config = readBusConfig();
+    if (!config) return this.postHandoffResult(false, 'agent-bus is not configured.');
+    const repo = transaction.repository || {};
+    const facts = repo.cloud || {};
+    const sourceLabel = this.instanceLabel(source);
+    const modeName = { continue: 'continue the task', reviewOnly: 'review only', reviewFix: 'review and fix' }[mode];
+    const where = repo.branch && repo.branch !== '(unavailable)' ? `${repo.name} @ ${repo.branch}` : repo.name;
+    const about = busOneLine(transaction.details).slice(0, 160);
+    const summary = `Handoff from ${sourceLabel} (${where}): ${modeName}${about ? `. ${about}` : ''}`.slice(0, BUS_SUMMARY_MAX);
+    const payload = { body: text, mode, handoff: id };
+    if (repo.name) payload.repo = repo.name;
+    if (repo.branch && repo.branch !== '(unavailable)') payload.branch = repo.branch;
+    if (facts.commit) payload.commit = facts.commit;
+    try {
+      const session = await this.sessionNameForInstance(source);
+      if (session) payload.origin = { session: String(session) };
+    } catch { /* the reply still finds the source through the remembered request */ }
+    const size = JSON.stringify(payload).length;
+    if (size > BUS_PAYLOAD_MAX) {
+      return this.postHandoffResult(false,
+        `A cloud handoff must fit in ${BUS_PAYLOAD_MAX} characters and this one takes ${size}. Shorten the message by about ${size - BUS_PAYLOAD_MAX} characters.`);
+    }
+    transaction.phase = 'delivering';
+    transaction.mode = mode;
+    transaction.texts[mode] = text;
+    transaction.previewMode = mode;
+    this.postAgents();
+    if (this.view) this.view.webview.postMessage({ type: 'handoffDelivering', id });
+    let sent;
+    try {
+      sent = await busOutbox(config, { target: name, summary, payload });
+    } catch (error) {
+      if (this.handoff !== transaction) return;
+      transaction.phase = 'review';
+      this.postAgents();
+      return this.postHandoffResult(false, `agent-bus refused the handoff (${error.message}). Your edited text is still available.`);
+    }
+    await busRememberSent(this, { id: sent?.id, target: name, summary, agent: source });
+    this.eventLog.append({
+      type: 'handoff', id, phase: 'sent-cloud', source, target, mode,
+      parentId: transaction.parentId, busId: sent?.id, text: text.slice(0, 30000),
+    });
+    if (this.handoff === transaction) this.handoff = null;
+    this.cleanupChannel(id);
+    this.lastCompletedHandoff = null;
+    this.postAgents();
+    this.postHandoffResult(true);
+    const back = busReplyMode() === 'manual' ? 'Its reply will show up in the agent-bus inbox.'
+      : `Its reply comes back to ${sourceLabel}.`;
+    vscode.window.showInformationMessage(`AgentMux: handoff sent to ${this.handoffPeerLabel(target)}. ${back}`);
   },
 
   async waitForHandoffAck(transaction, timeoutMs) {
@@ -725,6 +870,7 @@ module.exports = {
       continue: transaction.texts.continue,
       reviewOnly: transaction.texts.reviewOnly,
       reviewFix: transaction.texts.reviewFix,
+      warning: transaction.repository?.cloud?.warning || '',
     });
     if (transaction.phase === 'delivering') {
       this.view.webview.postMessage({ type: 'handoffDelivering', id: transaction.id });

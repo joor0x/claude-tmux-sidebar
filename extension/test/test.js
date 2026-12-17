@@ -3996,6 +3996,63 @@ async function run() {
         vscode.window.showInformationMessage = savedInfo;
       }
 
+      // ---- Cloud Handoff ----------------------------------------------------------
+      // duet and dots are handoff peers once the bus is configured. The source
+      // still authors the briefing and the user still reviews it; Send posts one
+      // bus message instead of typing into a pane, and nothing changes hands.
+      const cloudProvider = makeProvider();
+      cloudProvider.agentState.claude.present = true;
+      cloudProvider.agentState.claude.status = 'idle';
+      busSame(cloudProvider.handoffCandidates('claude').slice(-2), ['cloud:duet', 'cloud:dots']);
+      assert.strictEqual(cloudProvider.handoffPeerLabel('cloud:duet'), 'duet (cloud)');
+      assert.strictEqual(cloudProvider.handoffPeerLabel('cloud:nobody'), 'cloud:nobody', 'only the known cloud agents are peers');
+      cloudProvider.prepareHandoff('claude');
+      const cloudId = cloudProvider.handoff.id;
+      await cloudProvider.createHandoff({ id: cloudId, details: '', target: 'cloud:nobody' });
+      assert.strictEqual(cloudProvider.handoff.phase, 'collecting', 'an unknown cloud peer is refused');
+      cloudProvider.waitForHandoffDraft = async () => 'cloud briefing';
+      await cloudProvider.createHandoff({ id: cloudId, details: 'Check the parser', target: 'cloud:dots' });
+      assert.strictEqual(cloudProvider.handoff.phase, 'review', 'a cloud peer needs no running session of its own');
+      assert.strictEqual(cloudProvider.handoff.target, 'cloud:dots');
+      assert.match(deliveredInput(), /dots \(cloud\) is a cloud agent: it cannot see this machine/,
+        'the source is told its reader only sees what is pushed');
+      const cloudText = cloudProvider.handoff.texts.reviewOnly;
+      assert.match(cloudText, /^Handoff from Claude \(local\) to dots \(cloud\)\./);
+      assert.match(cloudText, /cloud briefing[\s\S]*Check the parser[\s\S]*Review only:[\s\S]*close this message with a result/);
+      assert.doesNotMatch(cloudText, /Acknowledgement token|\.claude\//, 'no local acknowledgement or file channel for a cloud agent');
+      assert.strictEqual(typeof lastOfType('handoffDraft').warning, 'string');
+      const longBriefing = cloudProvider.composeHandoffText({
+        ...cloudProvider.handoff, authored: 'x'.repeat(9000),
+        repository: { name: 'r', branch: 'b', head: 'abc', cloud: { remote: 'https://h/r.git', upstream: 'origin/b', ahead: 2, dirty: 1, commit: 'abcdef' } },
+      }, 'continue');
+      assert.ok(longBriefing.length < 5000 && /truncated/.test(longBriefing), 'the briefing is cut to fit one bus message');
+      assert.match(longBriefing, /Branch b at abcdef; remote: origin\/b, 2 local commit\(s\) not pushed\n- 1 file\(s\) had uncommitted/);
+
+      const cloudPosts = [];
+      setBusFetch(async (url, init) => {
+        cloudPosts.push({ url, body: JSON.parse(init.body) });
+        return { ok: true, status: 200, json: async () => ({ id: 'h1' }) };
+      });
+      const cloudConfirm = { id: cloudId, source: 'claude', target: 'cloud:dots', mode: 'reviewOnly' };
+      await cloudProvider.confirmHandoff({ ...cloudConfirm, text: 'y'.repeat(9000) });
+      assert.strictEqual(lastOfType('handoffResult').ok, false, 'a message the bus would refuse is stopped before it is sent');
+      assert.strictEqual(cloudProvider.handoff.phase, 'review');
+      assert.strictEqual(cloudPosts.length, 0);
+      await cloudProvider.confirmHandoff({ ...cloudConfirm, text: 'edited\nbriefing' });
+      assert.strictEqual(lastOfType('handoffResult').ok, true);
+      assert.strictEqual(cloudProvider.handoff, null, 'the transaction ends at the send: there is no acknowledgement to wait for');
+      assert.strictEqual(cloudProvider.writerAgent || null, null, 'ownership does not move to an agent that cannot type here');
+      assert.strictEqual(cloudPosts.length, 1);
+      const cloudPost = cloudPosts[0].body;
+      assert.strictEqual(cloudPosts[0].url, 'https://bus.example.com/outbox');
+      assert.strictEqual(cloudPost.target, 'dots');
+      assert.match(cloudPost.summary, /^Handoff from Claude \(.*\): review only\. Check the parser$/);
+      assert.strictEqual(cloudPost.payload.body, 'edited\nbriefing', 'what the user reviewed is what travels');
+      assert.strictEqual(cloudPost.payload.mode, 'reviewOnly');
+      busSame(cloudPost.payload.origin, { session: await cloudProvider.sessionNameForInstance('claude') },
+        'the answer is routed back to the source session');
+      busSame(busSentList(cloudProvider).filter((e) => e.id === 'h1').map((e) => [e.target, e.agent]), [['dots', 'claude']]);
+
       const busPkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
       assert.deepStrictEqual(busPkg.contributes.configuration.properties['claudeTmux.busDeliverReplies'].enum, ['manual', 'notify', 'auto']);
       const busCommands = busPkg.contributes.commands.map((c) => c.command);

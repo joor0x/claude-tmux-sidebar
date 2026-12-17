@@ -1516,7 +1516,7 @@
     const list = (Array.isArray(targets) ? targets : []).filter((id) => id && id !== source);
     const options = list.length ? list : (chosen ? [chosen] : []);
     handoffTarget.innerHTML = options
-      .map((id) => `<option value="${esc(id)}">${esc(cap(id))}${agentPresence[id]?.present ? '' : ' (not running)'}</option>`)
+      .map((id) => `<option value="${esc(id)}">${esc(cap(id))}${isCloudPeer(id) || agentPresence[id]?.present ? '' : ' (not running)'}</option>`)
       .join('');
     if (chosen && options.includes(chosen)) handoffTarget.value = chosen;
     const show = options.length > 1;
@@ -1651,7 +1651,12 @@
   function fmtClock(ts) {
     try { return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch { return ''; }
   }
-  function cap(agent) { return AGENT_LABELS[agent] || agent || ''; }
+  // A cloud handoff peer ("cloud:duet") is not an agent tab and has no label entry.
+  function isCloudPeer(agent) { return typeof agent === 'string' && agent.startsWith('cloud:'); }
+  function cap(agent) {
+    if (isCloudPeer(agent)) return `${agent.slice(6)} (cloud)`;
+    return AGENT_LABELS[agent] || agent || '';
+  }
   function describeEvent(e) {
     if (e.type === 'session') return `${cap(e.agent)} session ${e.action}`;
     if (e.type === 'turn') {
@@ -2001,7 +2006,9 @@
       handoffMode.disabled = false;
       handoffText.readOnly = false;
       handoffText.value = handoffDraft[handoffCurrentMode];
-      handoffError.classList.add('hidden');
+      // Not an error: what a cloud agent will not be able to see. Sending stays possible.
+      handoffError.textContent = m.warning || '';
+      handoffError.classList.toggle('hidden', !m.warning);
       handoffSend.disabled = false;
       handoffSend.textContent = 'Send handoff';
       handoffCancel.disabled = false;

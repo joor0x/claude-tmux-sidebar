@@ -40,7 +40,7 @@ function handoffReturnInstructions(id, kind = 'draft') {
   return lines;
 }
 
-function sourceHandoffPrompt(source, target, id, details = '', sourceLabel = '', targetLabel = '') {
+function sourceHandoffPrompt(source, target, id, details = '', sourceLabel = '', targetLabel = '', notes = []) {
   const userDetails = String(details || '');
   const srcName = sourceLabel || agentSpec(source)?.label || source;
   const dstName = targetLabel || agentSpec(target)?.label || target;
@@ -48,6 +48,7 @@ function sourceHandoffPrompt(source, target, id, details = '', sourceLabel = '',
     `Prepare a standalone handoff specifically from ${srcName} to ${dstName}.`,
     'Do not continue implementation and do not modify files other than the handoff file described below. Report only verified facts and label uncertainty.',
     `${dstName} must be able to continue without reading this chat or terminal history.`,
+    ...notes,
     ...(userDetails.trim() ? [
       '',
       'The user supplied these additional details. Treat them as requirements/context and reflect every relevant point in the handoff:',
