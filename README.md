@@ -65,6 +65,11 @@ remote MCP server (Streamable HTTP). Clients that can set headers should send
 URL. Tools: `bus_read_inbox`, `bus_post_message`, `bus_ack_message`,
 `bus_get_message`.
 
+Then give the agent the standing instruction in
+[`skill/CLOUD_AGENTS.md`](skill/CLOUD_AGENTS.md): it tells it how to claim,
+process and close messages so its answers come back, and what it must not do
+on a message's say-so.
+
 ### Requests and replies
 
 A message that answers another carries that message's id in `reply_to`. The
@@ -78,7 +83,8 @@ payload holds the `status`, the `body`, and the request's `origin`, `repo` and
 `origin.session` with the tmux session it runs in, and AgentMux does the same
 for *Send to Cloud*; AgentMux then hands a reply to the session that asked (see
 below). Give your cloud agents a standing instruction to close every message
-with `bus_ack_message` and a `result`.
+with `bus_ack_message` and a `result` ([`skill/CLOUD_AGENTS.md`](skill/CLOUD_AGENTS.md)
+has one ready to paste).
 
 Upgrading a bus deployed before replies existed:
 
