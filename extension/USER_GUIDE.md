@@ -297,6 +297,34 @@ then open the **＋** again and it is there.
 Entries that carry a `command` instead of a `session` are launched and managed
 like any built-in agent.
 
+## Restoring sessions after a restart
+
+tmux keeps nothing across a reboot: when the host restarts, every agent session
+is gone. Set `claudeTmux.restoreAfterReboot` to have AgentMux bring them back:
+
+| Value | What happens |
+| --- | --- |
+| `off` (default) | Nothing is recorded, nothing is restored. |
+| `ask` | The next time the side bar opens in the workspace, a notification offers to restore the sessions that are gone. |
+| `auto` | After a host restart they are restored without asking. If only the tmux server stopped, you are still asked. |
+
+Each session comes back under the same tmux name, in the same folder, in the
+same tab with the same label, and its agent resumes the conversation it was in
+(the folder's most recent one when the exact conversation is not known, a fresh
+agent when the CLI cannot resume).
+
+What does **not** come back: scrollback, a draft you had not sent, and whatever
+tool call was running when the host went down. The agent picks up the
+conversation, not the interrupted work, so tell it to continue.
+
+- A session you killed from AgentMux is not restored. Neither is one whose agent
+  had already quit, nor a mirrored (free mode) session.
+- *Discard* forgets the offer. If you change your mind, run
+  **AgentMux: Restore sessions lost to a host restart…** before closing the window.
+- Restoring starts every agent at once, which uses tokens and quota: that is why
+  `ask` exists.
+- It happens when the side bar opens in that workspace, not when the host boots.
+
 ## Status and toolbar
 
 The footer and each tab show a discreet state:

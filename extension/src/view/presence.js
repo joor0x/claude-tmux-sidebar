@@ -119,7 +119,8 @@ module.exports = {
         }
         if (!present) {
           const inst = this.instances.get(agent);
-          if (inst && inst.id !== inst.agentType && !info.exists) deadExtra.push(agent);
+          // A tab being restored has no session yet for a moment: it is not dead.
+          if (inst && inst.id !== inst.agentType && !info.exists && !this.restoreHolds(agent)) deadExtra.push(agent);
           return;
         }
         const now = Date.now();
@@ -210,6 +211,7 @@ module.exports = {
           this.pollOtherAgents();
         }
       }
+      await this.syncRestoreManifest();
       await this.ensureEventSources();
     } finally {
       this._presenceRunning = false;

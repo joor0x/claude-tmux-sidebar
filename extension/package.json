@@ -159,6 +159,12 @@
         "icon": "$(keyboard)"
       },
       {
+        "command": "claudeTmux.restoreSessions",
+        "title": "Restore sessions lost to a host restart…",
+        "category": "AgentMux",
+        "icon": "$(history)"
+      },
+      {
         "command": "claudeTmux.removeIntegrations",
         "title": "Remove agent integrations (hooks and plugins)",
         "category": "AgentMux"
@@ -374,6 +380,9 @@
         },
         {
           "command": "claudeTmux.manageHostSessions"
+        },
+        {
+          "command": "claudeTmux.restoreSessions"
         },
         {
           "command": "claudeTmux.showKeybindings"
@@ -1005,6 +1014,21 @@
           "type": "boolean",
           "default": false,
           "description": "Automatically kill an AgentMux-managed tmux session when its agent exits back to an idle shell, provided the session has a single window and no external terminal is attached. Off by default (you can still kill the leftover session from the stop notification or cleanup commands)."
+        },
+        "claudeTmux.restoreAfterReboot": {
+          "type": "string",
+          "enum": [
+            "off",
+            "ask",
+            "auto"
+          ],
+          "enumDescriptions": [
+            "Nothing is recorded and nothing is restored.",
+            "When the side bar opens and this workspace's sessions are gone, offer to restore them.",
+            "After a host restart, restore them without asking. If only the tmux server stopped, ask."
+          ],
+          "default": "off",
+          "description": "Bring this workspace's agent sessions back after the host restarts. tmux keeps nothing across a reboot, so AgentMux records which sessions it runs here (name, folder, tab label, conversation) and creates them again the next time the side bar opens, each agent resuming its conversation where its CLI supports that. Scrollback, an unsent draft and work in progress are not recovered. Mirrored (free mode) sessions are never restored."
         }
       }
     }

@@ -401,6 +401,7 @@ module.exports = {
         ? await this.withInputSuspended(instId, () => tmux(['kill-session', '-t', tmuxSessionTarget(row.session)]))
         : await tmux(['kill-session', '-t', tmuxSessionTarget(row.session)]);
       if (res.ok) {
+        this.forgetRestoreEntry(row.session);
         killed++;
         if (instId) {
           this.cleanupInstanceAfterKill(instId);

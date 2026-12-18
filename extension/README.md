@@ -638,6 +638,7 @@ settings.
 | `claudeTmux.fontSize` | `0` | Zero inherits `terminal.integrated.fontSize`. |
 | `claudeTmux.cursorStyle` | `block` | `block`, `bar` or `underline`. |
 | `claudeTmux.autoResume` | `false` | Optionally auto-resume the newest Claude conversation when the view opens. |
+| `claudeTmux.restoreAfterReboot` | `off` | Bring this workspace's sessions back after the host restarts: `ask` offers it when the side bar opens, `auto` does it without asking after a reboot. Each agent resumes its conversation where its CLI can; scrollback and work in progress are not recovered. See the [user guide](USER_GUIDE.md#restoring-sessions-after-a-restart). |
 | `claudeTmux.transport` | `auto` | `auto` (control mode → pipe tap → polling), `control`, `pipe`, or `poll`. |
 | `claudeTmux.fileLinks` | `true` | Cmd/Ctrl+click `file:line` tokens to open them in the editor. |
 | `claudeTmux.promptHistory` | `true` | Alt+Up prompt recall (workspace-local; clear via command). |

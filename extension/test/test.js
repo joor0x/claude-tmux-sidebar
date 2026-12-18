@@ -4227,6 +4227,213 @@ async function run() {
     }
   }
 
+  // ---- restore after a host restart ----------------------------------------------
+  {
+    const {
+      MANIFEST_KEY, PRUNE_GRACE_MS, restoreMode, sameBoot, normalizeManifest, syncEntries, planRestore, restoreCommand,
+    } = internals;
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    assert.strictEqual(pkg.contributes.configuration.properties['claudeTmux.restoreAfterReboot'].default, 'off',
+      'restoring after a reboot is opt-in');
+    assert.ok(pkg.contributes.commands.some((c) => c.command === 'claudeTmux.restoreSessions'));
+    assert.ok(fs.readFileSync(path.join(root, 'extension.js'), 'utf8').includes("registerCommand('claudeTmux.restoreSessions'"));
+    assert.strictEqual(restoreMode(undefined), 'off');
+    assert.strictEqual(restoreMode('always'), 'off', 'an unknown value is off, not on');
+    assert.strictEqual(restoreMode('auto'), 'auto');
+
+    assert.strictEqual(sameBoot({ id: 'a', time: 1 }, { id: 'a', time: 9e12 }), true, 'the kernel boot id decides when there is one');
+    assert.strictEqual(sameBoot({ id: 'a', time: 1 }, { id: 'b', time: 1 }), false);
+    assert.strictEqual(sameBoot({ id: '', time: 1000 }, { id: '', time: 61000 }), true, 'without one, a clock step is not a reboot');
+    assert.strictEqual(sameBoot({ id: '', time: 1000 }, { id: '', time: 3600000 }), false);
+    assert.strictEqual(sameBoot(null, { id: 'a', time: 1 }), false);
+
+    const entry = (id, session, extra = {}) => ({ id, agentType: id.split('-')[0], instanceNum: 1, session, sub: '', label: '', conversationId: '', ...extra });
+    const names = (list) => list.map((e) => e.session).join(',');
+    assert.strictEqual(normalizeManifest({ version: 99, entries: [entry('claude', 's1')] }).entries.length, 0, 'an unknown version is ignored');
+    assert.strictEqual(names(normalizeManifest({ version: 1, entries: [entry('claude', 's1'), entry('claude-2', 's1'), { id: 'x' }, null] }).entries), 's1',
+      'unusable and duplicate entries are dropped');
+
+    // Running sessions are mirrored; a known conversation id is not lost to a read that has none yet.
+    let out = syncEntries([entry('claude', 's1', { conversationId: 'c1' })], [entry('claude', 's1'), entry('codex', 's2')]);
+    assert.strictEqual(names(out), 's1,s2');
+    assert.strictEqual(out[0].conversationId, 'c1');
+    // Killed from AgentMux: gone at once, server or no server.
+    assert.strictEqual(names(syncEntries([entry('claude', 's1')], [], { serverAlive: false, forgotten: new Set(['s1']) })), '');
+    // Vanished with the server: kept, that is the case being covered.
+    assert.strictEqual(names(syncEntries([entry('claude', 's1')], [], { serverAlive: false })), 's1');
+    // Vanished while the server is up: dropped, but only after the grace period.
+    const missingSince = new Map();
+    assert.strictEqual(names(syncEntries([entry('claude', 's1')], [], { missingSince, now: 1000 })), 's1',
+      'agents stopping a moment before a shutdown do not empty the manifest');
+    assert.strictEqual(names(syncEntries([entry('claude', 's1')], [], { missingSince, now: 1000 + PRUNE_GRACE_MS - 1 })), 's1');
+    assert.strictEqual(names(syncEntries([entry('claude', 's1')], [], { missingSince, now: 1000 + PRUNE_GRACE_MS })), '');
+    assert.strictEqual(missingSince.size, 0);
+    // Coming back in time resets the clock.
+    syncEntries([entry('claude', 's1')], [], { missingSince, now: 1000 });
+    syncEntries([entry('claude', 's1')], [entry('claude', 's1')], { missingSince, now: 2000 });
+    assert.strictEqual(missingSince.size, 0);
+
+    const plan = planRestore({ version: 1, entries: [
+      entry('claude', 'alive'), entry('claude-2', 'gone', { sub: 'api' }), entry('codex', 'nofolder', { sub: 'old' }), entry('pi', 'disabled'),
+    ] }, { live: new Set(['alive']), knownType: (t) => t !== 'pi', dirExists: (sub) => sub === 'api' });
+    assert.strictEqual(names(plan.entries), 'gone', 'only sessions that are missing and can be started are restored');
+    assert.strictEqual(plan.skipped.map((s) => s.entry.session).join(','), 'nofolder,disabled');
+
+    const spec = {
+      command: 'tool',
+      resumeById: (id, args) => `tool --resume ${id}${args ? ' ' + args : ''}`,
+      resumeLatest: (args) => `tool --continue${args ? ' ' + args : ''}`,
+    };
+    const used = new Set();
+    assert.strictEqual(restoreCommand(entry('tool', 's1', { conversationId: 'c1' }), spec, { args: '-x', used }).text, 'tool --resume c1 -x');
+    assert.strictEqual(restoreCommand(entry('tool-2', 's2', { conversationId: 'c1' }), spec, { used, listed: ['c1', 'c0'] }).text, 'tool --resume c0',
+      'two tabs never resume the same conversation');
+    assert.strictEqual(restoreCommand(entry('tool-3', 's3'), spec, { used, listed: ['c1', 'c0'] }).text, 'tool',
+      'with every conversation taken the agent starts fresh');
+    assert.strictEqual(restoreCommand(entry('tool', 's1'), spec, { cwd: '/w', used }).text, 'tool --continue');
+    assert.strictEqual(restoreCommand(entry('tool-2', 's2'), spec, { cwd: '/w', used }).how, 'fresh',
+      'the CLI\'s own "continue the last one" is used once per folder');
+    assert.strictEqual(restoreCommand(entry('tool', 's1', { conversationId: 'c9' }), { command: 'tool' }, {}).text, 'tool',
+      'an agent that cannot resume starts fresh');
+
+    // End to end against the fake tmux server.
+    const subDir = path.join(workspace, 'src', 'view');
+    const savedAnswer = warningAnswer;
+    const savedInfo = infoAnswer;
+    const bootA = () => ({ id: 'boot-a', time: 0 });
+    const bootB = () => ({ id: 'boot-b', time: 0 });
+    const stored = () => state.get(MANIFEST_KEY);
+    const settle = async (provider) => {
+      for (let i = 0; i < 400 && !provider.restoreState().checked; i++) await new Promise((r) => setTimeout(r, 10));
+      assert.ok(provider.restoreState().checked, 'the restore check finishes');
+    };
+    // Starting and killing fire their own presence pass; wait it out so the
+    // pass under test is not skipped as "already running".
+    const poll = async (provider) => {
+      for (let i = 0; i < 400 && provider._presenceRunning; i++) await new Promise((r) => setTimeout(r, 5));
+      await provider.pollPresence(true);
+    };
+    const fresh = (boot) => {
+      const provider = makeProvider();
+      provider._ide.waited = true;
+      provider.restoreState().boot = boot;
+      return provider;
+    };
+    trackNewSessions = true;
+    subSessions.clear();
+    state.delete(MANIFEST_KEY);
+    try {
+      // Off (the default): nothing is recorded.
+      const before = fresh(bootA);
+      await before.checkRestoreAfterReboot();
+      await before.startSession('claude');
+      await before.startInFolder(subDir, 'claude');
+      assert.strictEqual(subSessions.size, 2);
+      const [rootName, subName] = [...subSessions.keys()];
+      await poll(before);
+      assert.strictEqual(stored(), undefined, 'off by default: no manifest is written');
+
+      // On: the running sessions are recorded.
+      settings.set('restoreAfterReboot', 'ask');
+      before.agentState.claude.hookSessionId = 'conv-root';
+      before.agentState['claude-2'].hookSessionId = 'conv-sub';
+      await poll(before);
+      assert.strictEqual(stored().boot.id, 'boot-a');
+      assert.strictEqual(stored().entries.map((e) => `${e.id}|${e.session}|${e.sub}|${e.conversationId}`).join(' '),
+        `claude|${rootName}|||conv-root claude-2|${subName}|src/view|conv-sub`.replace('|||', '||'));
+
+      // A window reload with everything still running asks nothing.
+      infoCalls.length = 0;
+      const reloaded = fresh(bootA);
+      await reloaded.checkRestoreAfterReboot();
+      assert.strictEqual(reloaded.restoreState().checked, true);
+      assert.ok(!infoCalls.some((c) => /Restore the tmux session/.test(c[0])), 'nothing is offered while the sessions exist');
+
+      // The host restarts: tmux is empty, and a first presence pass before the
+      // answer must not overwrite what was recorded.
+      subSessions.clear();
+      let release;
+      infoAnswer = (message) => (/Restore the tmux session/.test(message) ? new Promise((r) => { release = r; }) : undefined);
+      calls.length = 0;
+      const after = fresh(bootB);
+      await after.checkRestoreAfterReboot();
+      assert.ok(release, 'the restore is offered');
+      assert.ok(/This host restarted/.test(infoCalls.at(-1)[0]) && /2 agents/.test(infoCalls.at(-1)[0]));
+      await poll(after);
+      assert.strictEqual(stored().entries.length, 2, 'the manifest is untouched while the question is open');
+      assert.ok(!calls.some((c) => c.args[0] === 'new-session'), 'nothing is created before the answer');
+      release('Restore');
+      await settle(after);
+      for (let i = 0; i < 400 && subSessions.size < 2; i++) await new Promise((r) => setTimeout(r, 10));
+      for (let i = 0; i < 400 && after.restoreState().busy; i++) await new Promise((r) => setTimeout(r, 10));
+      const created = calls.filter((c) => c.args[0] === 'new-session');
+      assert.strictEqual(created.map((c) => c.args[c.args.indexOf('-s') + 1]).join(','), `${rootName},${subName}`,
+        'each session comes back under its own name');
+      assert.strictEqual(created[0].args[created[0].args.indexOf('-c') + 1], workspace);
+      assert.strictEqual(created[1].args[created[1].args.indexOf('-c') + 1], subDir, 'and in its own folder');
+      assert.ok(created[1].args.includes('@agentmux_root'), 'a subfolder session is stamped again');
+      const launched = calls.filter((c) => c.args[0] === 'send-keys').map((c) => c.args.join(' '));
+      assert.ok(launched.some((l) => /claude --resume '?conv-root/.test(l)), 'the root agent resumes its conversation');
+      assert.ok(launched.some((l) => /claude --resume '?conv-sub/.test(l)), 'the subfolder agent resumes its own');
+      assert.strictEqual(after.instances.get('claude-2').cwd, subDir);
+      assert.ok(after.agentState.claude.present && after.agentState['claude-2'].present);
+      infoAnswer = undefined;
+      await poll(after);
+      assert.strictEqual(stored().boot.id, 'boot-b', 'the manifest now belongs to this boot');
+      assert.strictEqual(stored().entries.length, 2);
+
+      // A session killed on purpose does not come back.
+      warningAnswer = 'Kill';
+      await after.kill('claude-2');
+      await poll(after);
+      assert.strictEqual(stored().entries.map((e) => e.session).join(','), rootName);
+
+      // The tmux server dies under a running window: the entry is kept.
+      subSessions.clear();
+      await poll(after);
+      assert.strictEqual(stored().entries.map((e) => e.session).join(','), rootName,
+        'a session that went away with the server stays restorable');
+
+      // "auto" restores after a reboot without asking, and Discard forgets.
+      settings.set('restoreAfterReboot', 'auto');
+      infoCalls.length = 0;
+      calls.length = 0;
+      const auto = fresh(() => ({ id: 'boot-c', time: 0 }));
+      await auto.checkRestoreAfterReboot();
+      assert.strictEqual(calls.filter((c) => c.args[0] === 'new-session').length, 1, 'auto restores without a question');
+      assert.ok(!infoCalls.some((c) => /Restore the tmux session/.test(c[0])));
+      await poll(auto);
+
+      subSessions.clear();
+      settings.set('restoreAfterReboot', 'ask');
+      infoAnswer = (message) => (/Restore the tmux session/.test(message) ? 'Discard' : undefined);
+      calls.length = 0;
+      const declined = fresh(() => ({ id: 'boot-d', time: 0 }));
+      await declined.checkRestoreAfterReboot();
+      await settle(declined);
+      assert.strictEqual(stored(), undefined, 'a declined offer is not made again');
+      assert.ok(!calls.some((c) => c.args[0] === 'new-session'));
+      // ...but the command can still restore it in this window.
+      infoAnswer = undefined;
+      await declined.restoreSessionsCommand();
+      assert.strictEqual(calls.filter((c) => c.args[0] === 'new-session').length, 1, 'the command restores what was declined');
+
+      // Turning it off drops what was recorded.
+      await poll(declined);
+      assert.ok(stored());
+      settings.set('restoreAfterReboot', 'off');
+      await poll(declined);
+      assert.strictEqual(stored(), undefined, 'turning the setting off clears the manifest');
+    } finally {
+      settings.delete('restoreAfterReboot');
+      state.delete(MANIFEST_KEY);
+      trackNewSessions = false;
+      subSessions.clear();
+      warningAnswer = savedAnswer;
+      infoAnswer = savedInfo;
+    }
+  }
+
   // ---- initialize project: AGENTS.md / CLAUDE.md --------------------------------
   {
     const { planProjectInit, applyProjectInit, projectInitialized, PROJECT_BLOCK } = internals;

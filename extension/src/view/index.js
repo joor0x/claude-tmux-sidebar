@@ -593,7 +593,9 @@ class ClaudeTmuxView {
     this.startLoop();
     this.startPresenceLoop();
     this.startIdeLoop();
-    this.maybeAutoResume();
+    // Sessions lost to a reboot come back first (when that is enabled), so the
+    // auto-resume below finds them running instead of starting a second agent.
+    this.checkRestoreAfterReboot().then(() => this.maybeAutoResume());
     this.runPreflight();
     this.rehydrateHandoff();
     this.sweepChannel();
@@ -743,6 +745,7 @@ for (const methods of [
   require('./navigation'),
   require('./api'),
   require('./mirrors'),
+  require('./restore'),
   require('./integrations'),
   require('./handoff'),
   require('./arbiter'),

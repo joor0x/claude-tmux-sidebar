@@ -185,6 +185,7 @@ module.exports = {
     await tmux(['set-window-option', '-t', tmuxPaneTarget(s), 'window-size', 'manual']);
     if (!await this.runAgentCommand(agent, s, command)) {
       await tmux(['kill-session', '-t', tmuxSessionTarget(s)]);
+      this.forgetRestoreEntry(s);
       await this.reportLaunchFailure(agent, s);
       if (inst && inst.id !== inst.agentType) this.removeExtraInstance(agent);
       return;
@@ -387,6 +388,7 @@ module.exports = {
       if (Number(attachedRaw) > 0 || Number(windowsRaw) > 1) return false;
     }
     await this.withInputSuspended(agent, () => tmux(['kill-session', '-t', tmuxSessionTarget(sessionName)]));
+    this.forgetRestoreEntry(sessionName);
     this.cleanupInstanceAfterKill(agent);
     this.postAgents();
     this.pollPresence(true);
@@ -420,6 +422,7 @@ module.exports = {
     );
     if (pick !== 'Kill') return;
     await this.withInputSuspended(agent, () => tmux(['kill-session', '-t', tmuxSessionTarget(s)]));
+    this.forgetRestoreEntry(s);
     this.cleanupInstanceAfterKill(agent);
     this.postAgents();
     this.pollPresence(true);
@@ -509,6 +512,7 @@ module.exports = {
       // and nothing may be killed on the strength of a stale reading.
       if (!await sessionBelongsToWorkspace(item.session)) continue;
       await tmux(['kill-session', '-t', tmuxSessionTarget(item.session)]);
+      this.forgetRestoreEntry(item.session);
       killed++;
     }
     this.invalidateSessionCache();
@@ -587,6 +591,7 @@ module.exports = {
     for (const it of picked) {
       if (await sessionBelongsToWorkspace(it.session)) {
         await this.withInputSuspended(it.agent, () => tmux(['kill-session', '-t', tmuxSessionTarget(it.session)]));
+        this.forgetRestoreEntry(it.session);
         this.invalidateSessionCache(it.agent);
         const inst = this.instances.get(it.agent);
         if (inst && inst.id !== inst.agentType) this.removeExtraInstance(it.agent);
