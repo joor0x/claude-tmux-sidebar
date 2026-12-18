@@ -67,6 +67,7 @@ function activate(context) {
     vscode.commands.registerCommand('claudeTmux.prevAgent', () => provider.cycleAgent(-1)),
     vscode.commands.registerCommand('claudeTmux.jumpAgent', (args) => provider.jumpToAgent(args)),
     vscode.commands.registerCommand('claudeTmux.pickAgent', () => provider.pickAgent()),
+    vscode.commands.registerCommand('claudeTmux.showKeybindings', () => provider.showKeybindings()),
     vscode.commands.registerCommand('claudeTmux.send', (args) => provider.sendToAgent(args)),
     vscode.commands.registerCommand('claudeTmux.capture', (args) => provider.captureAgent(args)),
     vscode.commands.registerCommand('claudeTmux.status', (args) => provider.agentStatus(args)),

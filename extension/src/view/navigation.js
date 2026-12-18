@@ -5,9 +5,93 @@
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 
 const vscode = require('vscode');
+const fs = require('fs');
+const path = require('path');
+const { EXTENSION_ROOT } = require('../config');
 const { AGENT_PICK_ICONS } = require('../sessions');
 
+// Keys the side bar handles itself, while the mirror (or the named part of the
+// view) has focus. They are not VS Code keybindings and cannot be rebound.
+const VIEW_KEYS = [
+  ['Shift+Enter', 'New line in the prompt without sending it'],
+  ['Shift+PageUp / Shift+PageDown', 'Scroll back through the agent\'s output'],
+  ['Alt+↑', 'Recall a prompt you sent earlier'],
+  ['Alt+1…9', 'Switch to the Nth tab'],
+  ['F6', 'Leave the mirror (focus the tab bar)'],
+  ['← / →', 'On the tab bar: previous / next tab'],
+  ['1…9', 'On the start card: start the Nth listed agent'],
+  ['Ctrl+C', 'Copy when text is selected (otherwise sent to the agent)'],
+  ['Ctrl+V', 'Paste (images included)'],
+  ['Ctrl+Shift+C / Ctrl+Shift+V', 'Copy / paste, always'],
+  ['Esc', 'Close the prompt recall list, the timeline or a dialog'],
+];
+
+function prettyKey(key) {
+  return String(key || '').split('+')
+    .map((part) => (part.length === 1 ? part.toUpperCase() : part.charAt(0).toUpperCase() + part.slice(1)))
+    .join('+');
+}
+
+function extensionManifest(context) {
+  if (context?.extension?.packageJSON) return context.extension.packageJSON;
+  try { return JSON.parse(fs.readFileSync(path.join(EXTENSION_ROOT, 'package.json'), 'utf8')); } catch { return {}; }
+}
+
+// The global shortcuts as the extension contributes them, one row per command
+// (Jump to agent 1…9 collapses into one). User overrides live in the client's
+// keybindings.json, which an extension cannot read: the editor shows those.
+function keybindingRows(manifest) {
+  const titles = new Map((manifest.contributes?.commands || []).map((c) => [c.command, c.title]));
+  titles.set('claudeTmux.view.focus', 'Focus the AgentMux view');
+  const rows = [];
+  const jumps = [];
+  for (const kb of manifest.contributes?.keybindings || []) {
+    if (!kb?.command || !kb.key) continue;
+    if (kb.command === 'claudeTmux.jumpAgent' && kb.args?.index) { jumps.push(kb); continue; }
+    rows.push({ key: prettyKey(kb.key), title: titles.get(kb.command) || kb.command, command: kb.command, args: kb.args });
+  }
+  if (jumps.length) {
+    const first = prettyKey(jumps[0].key);
+    rows.push({
+      key: jumps.length > 1 ? `${first.slice(0, -1)}1…${jumps.length}` : first,
+      title: 'Jump to the Nth running agent',
+      command: 'claudeTmux.jumpAgent',
+      args: jumps[0].args,
+    });
+  }
+  return rows;
+}
+
 module.exports = {
+  // A read-only list of every shortcut: the rebindable ones first (picking one
+  // runs it), then the keys the side bar handles itself.
+  async showKeybindings() {
+    const manifest = extensionManifest(this.context);
+    const extId = manifest.publisher && manifest.name ? `${manifest.publisher}.${manifest.name}` : '';
+    const sep = (label) => ({ label, kind: vscode.QuickPickItemKind?.Separator ?? -1 });
+    const items = [
+      { label: '$(keyboard) Customize in Keyboard Shortcuts…', description: 'see your own overrides, rebind', action: 'edit' },
+      sep('Anywhere in the window · rebindable · Cmd instead of Ctrl on macOS'),
+      ...keybindingRows(manifest).map((row) => ({
+        label: row.key, description: row.title, detail: row.command, action: 'run', row,
+      })),
+      sep('In the side bar · fixed · Cmd instead of Ctrl on macOS'),
+      ...VIEW_KEYS.map(([key, what]) => ({ label: key, description: what })),
+    ];
+    const picked = await vscode.window.showQuickPick(items, {
+      title: 'AgentMux keyboard shortcuts',
+      placeHolder: 'Type to filter. Pick a global shortcut to run it.',
+      matchOnDescription: true,
+      matchOnDetail: true,
+    });
+    if (!picked?.action) return;
+    if (picked.action === 'edit') {
+      await vscode.commands.executeCommand('workbench.action.openGlobalKeybindings', extId ? `@ext:${extId}` : 'claudeTmux');
+      return;
+    }
+    await vscode.commands.executeCommand(picked.row.command, ...(picked.row.args ? [picked.row.args] : []));
+  },
+
   // ---- navigation -----------------------------------------------------------------
   // With six or more tabs, "next agent" is rarely what you want — "take me to
   // whichever agent needs me" is. These commands are the keyboard half of the

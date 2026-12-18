@@ -4191,6 +4191,42 @@ async function run() {
     assert.ok(source.includes("registerCommand('claudeTmux.newInstanceInFolder'") || fs.readFileSync(path.join(root, 'extension.js'), 'utf8').includes("registerCommand('claudeTmux.newInstanceInFolder'"));
   }
 
+  // ---- keyboard shortcuts list ----------------------------------------------------
+  {
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    assert.ok(pkg.contributes.commands.some((c) => c.command === 'claudeTmux.showKeybindings'));
+    assert.ok(pkg.contributes.menus['view/title'].some((m) => m.command === 'claudeTmux.showKeybindings' && !/^navigation/.test(m.group)),
+      'listed in the view\'s … menu, not as a toolbar icon');
+    assert.ok(fs.readFileSync(path.join(root, 'extension.js'), 'utf8').includes("registerCommand('claudeTmux.showKeybindings'"));
+    const kp = makeProvider();
+    try {
+      quickPickItems = null;
+      quickPickAnswer = undefined;
+      executedCommands.length = 0;
+      await kp.showKeybindings();
+      const labels = quickPickItems.map((i) => `${i.label} ${i.description || ''}`);
+      for (const kb of pkg.contributes.keybindings.filter((k) => k.command !== 'claudeTmux.jumpAgent')) {
+        assert.ok(quickPickItems.some((i) => i.detail === kb.command), `${kb.command} is listed`);
+      }
+      assert.ok(labels.some((l) => l.startsWith('Ctrl+Shift+Alt+1…9 ')), 'the nine jump chords collapse into one row');
+      assert.ok(labels.some((l) => /^Ctrl\+Shift\+A Focus the AgentMux view/.test(l)));
+      assert.ok(labels.some((l) => l.startsWith('Alt+↑ ')) && labels.some((l) => l.startsWith('F6 ')), 'the side bar\'s own keys are listed');
+      assert.strictEqual(quickPickItems.filter((i) => i.kind === (vscode.QuickPickItemKind?.Separator ?? -1)).length, 2);
+
+      quickPickAnswer = (items) => items.find((i) => i.action === 'edit');
+      await kp.showKeybindings();
+      assert.ok(executedCommands.includes('workbench.action.openGlobalKeybindings'), 'opens the Keyboard Shortcuts editor');
+      quickPickAnswer = (items) => items.find((i) => i.detail === 'claudeTmux.nextAgent');
+      executedCommands.length = 0;
+      await kp.showKeybindings();
+      assert.ok(executedCommands.includes('claudeTmux.nextAgent'), 'picking a global shortcut runs it');
+    } finally {
+      quickPickItems = null;
+      quickPickAnswer = undefined;
+      kp.closeIpcServer();
+    }
+  }
+
   // ---- initialize project: AGENTS.md / CLAUDE.md --------------------------------
   {
     const { planProjectInit, applyProjectInit, projectInitialized, PROJECT_BLOCK } = internals;

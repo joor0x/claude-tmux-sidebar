@@ -153,6 +153,12 @@
         "icon": "$(server-process)"
       },
       {
+        "command": "claudeTmux.showKeybindings",
+        "title": "Keyboard shortcuts…",
+        "category": "AgentMux",
+        "icon": "$(keyboard)"
+      },
+      {
         "command": "claudeTmux.removeIntegrations",
         "title": "Remove agent integrations (hooks and plugins)",
         "category": "AgentMux"
@@ -312,6 +318,11 @@
           "when": "view == claudeTmux.view"
         },
         {
+          "command": "claudeTmux.showKeybindings",
+          "when": "view == claudeTmux.view",
+          "group": "9_help@1"
+        },
+        {
           "command": "claudeTmux.moveView",
           "when": "view == claudeTmux.view"
         }
@@ -363,6 +374,9 @@
         },
         {
           "command": "claudeTmux.manageHostSessions"
+        },
+        {
+          "command": "claudeTmux.showKeybindings"
         },
         {
           "command": "claudeTmux.removeIntegrations"

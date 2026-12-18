@@ -399,7 +399,9 @@ workspaces. `Ctrl/Cmd+Shift+Alt+J` / `K` walk the running agents,
 `Ctrl/Cmd+Shift+Alt+1…9` jump to the Nth one, `Ctrl/Cmd+Shift+Alt+L` (**Go back
 to the previous agent**) toggles between the last two you used, and
 `Ctrl/Cmd+Shift+Alt+N` starts a new instance. All of them work from anywhere in
-the window and can be rebound in *Keyboard Shortcuts*. Clicking the
+the window and can be rebound in *Keyboard Shortcuts*. **AgentMux: Keyboard
+shortcuts…** (also in the view's `…` menu) lists all of them, together with
+the keys the side bar handles itself. Clicking the
 status bar item does the same thing as the first command when something wants
 you, and cycles otherwise.
 
