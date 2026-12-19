@@ -352,6 +352,7 @@ const {
   idePickerOptions, readIdeLocks, lockCoversPath, lockMatchesFolders, parseOtherAgents,
   summarizeOtherAgents, parseHostSessions, HOST_SESSIONS_FORMAT, skillPath, agentmuxSkillText,
   ensureSkill, removeSkill, refreshInstalledSkills, SKILL_MARKER,
+  safeRemoteUrl, remoteSlug, cloudRepositoryState, cloudRepositoryLines,
 } = internals;
 
 function makeProvider() {
@@ -4023,10 +4024,64 @@ async function run() {
       assert.strictEqual(typeof lastOfType('handoffDraft').warning, 'string');
       const longBriefing = cloudProvider.composeHandoffText({
         ...cloudProvider.handoff, authored: 'x'.repeat(9000),
-        repository: { name: 'r', branch: 'b', head: 'abc', cloud: { remote: 'https://h/r.git', upstream: 'origin/b', ahead: 2, dirty: 1, commit: 'abcdef' } },
+        repository: {
+          name: 'r', branch: 'b', head: 'abc',
+          cloud: cloudRepositoryState({
+            branch: 'b', head: 'localhead', upstreamRemote: 'origin', upstreamMerge: 'refs/heads/b',
+            remoteUrl: 'https://h/o/r.git', upstreamSha: 'pushedtip', ahead: '2', dirty: 1,
+          }),
+        },
       }, 'continue');
       assert.ok(longBriefing.length < 5000 && /truncated/.test(longBriefing), 'the briefing is cut to fit one bus message');
-      assert.match(longBriefing, /Branch b at abcdef; remote: origin\/b, 2 local commit\(s\) not pushed\n- 1 file\(s\) had uncommitted/);
+      assert.match(longBriefing, /\n- r: h\/o\/r \(remote origin: https:\/\/h\/o\/r\.git\)\n/, 'the repository is named as host/owner/repo');
+      assert.match(longBriefing, /Branch b at pushedtip on origin; 2 newer local commit\(s\) are not pushed and you cannot see them\n- 1 file\(s\) had uncommitted/);
+
+      // ---- What a cloud agent is told it can reach ---------------------------------
+      // Credentials never leave the machine, whatever the remote URL looks like.
+      for (const [given, expected] of [
+        ['https://u:tok@h/o/r.git', 'https://h/o/r.git'],
+        ['https://ghp_token@h/o/r.git', 'https://h/o/r.git'],
+        ['git+https://u:tok@h/o/r', 'git+https://h/o/r'],
+        ['https://u:p@ss@h/o/r', 'https://h/o/r'],
+        ['https://u:p/ss@h/o/r', 'https://h/o/r'],
+        ['https://h/o/r.git?access_token=abc#frag', 'https://h/o/r.git'],
+        ['ssh://git@h:2222/o/r.git', 'ssh://git@h:2222/o/r.git'],
+        ['ssh://u:secret@h/o/r.git', 'ssh://h/o/r.git'],
+        ['git@github.com:o/r.git', 'git@github.com:o/r.git'],
+        ['u:secret@h:o/r.git', 'h:o/r.git'],
+        ['/srv/git/r.git', '/srv/git/r.git'],
+      ]) {
+        assert.strictEqual(safeRemoteUrl(given), expected, given);
+        assert.doesNotMatch(safeRemoteUrl(given), /tok|secret|ghp_|ss@|p@/, `${given} leaks nothing`);
+      }
+      assert.strictEqual(remoteSlug('git@github.com:joor0x/x.git'), 'github.com/joor0x/x');
+      assert.strictEqual(remoteSlug('ssh://git@h:2222/o/r.git'), 'h/o/r');
+      assert.strictEqual(remoteSlug('https://u:tok@h/o/r/'), 'h/o/r');
+      assert.strictEqual(remoteSlug('/srv/git/r.git'), '');
+      // The branch and commit are the ones on the remote.
+      const synced = cloudRepositoryState({
+        branch: 'feat', head: 'h1', upstreamRemote: 'fork', upstreamMerge: 'refs/heads/feature-x',
+        remoteUrl: 'git@h:me/r.git', upstreamSha: 'h0', ahead: '0', dirty: 0,
+      });
+      busSame([synced.pushed, synced.branch, synced.upstream, synced.commit, synced.remoteName, synced.warning],
+        [true, 'feature-x', 'fork/feature-x', 'h1', 'fork', ''], 'a tracking branch with another name on another remote');
+      assert.match(cloudRepositoryLines('r', synced).join('\n'), /^- r: h\/me\/r \(remote fork: git@h:me\/r\.git\)\n- Branch feature-x at h1: pushed, in sync/);
+      const ahead = cloudRepositoryState({ ...synced, upstreamRemote: 'fork', upstreamMerge: 'refs/heads/feature-x', upstreamSha: 'h0', ahead: '3', remoteUrl: 'git@h:me/r.git' });
+      assert.strictEqual(ahead.commit, 'h0', 'with unpushed commits the pushed tip is sent, not a local HEAD');
+      assert.match(ahead.warning, /3 commits are not pushed/);
+      const never = cloudRepositoryState({ branch: 'wip', head: 'h9', remoteUrl: 'https://h/o/r', dirty: 2 });
+      busSame([never.pushed, never.branch, never.commit], [false, '', '']);
+      assert.match(never.warning, /the branch has never been pushed, and 2 files have uncommitted changes/);
+      assert.match(cloudRepositoryLines('r', never).join('\n'), /Branch wip at h9 has never been pushed: you cannot see it\n- 2 file\(s\)/);
+      const local = cloudRepositoryState({ branch: 'wip', head: 'h9', upstreamRemote: '.', upstreamMerge: 'refs/heads/main', upstreamSha: 'h8', remoteUrl: 'https://h/o/r' });
+      assert.strictEqual(local.pushed, false, 'tracking a local branch is not pushed');
+      const gone = cloudRepositoryState({ branch: 'wip', head: 'h9', upstreamRemote: 'origin', upstreamMerge: 'refs/heads/wip', upstreamSha: '', remoteUrl: 'https://h/o/r' });
+      assert.strictEqual(gone.pushed, false, 'an upstream deleted on the remote is not pushed');
+      const detached = cloudRepositoryState({ branch: '', head: 'h7', remoteUrl: 'https://h/o/r' });
+      assert.match(detached.warning, /HEAD is detached/);
+      assert.match(cloudRepositoryLines('r', detached).join('\n'), /Detached HEAD at h7/);
+      assert.match(cloudRepositoryState({ branch: 'main', head: 'h' }).warning, /no "origin" remote/);
+      assert.match(cloudRepositoryLines('r', cloudRepositoryState({ branch: 'main', head: 'h' }))[0], /^- r \(no remote\)$/);
 
       const cloudPosts = [];
       setBusFetch(async (url, init) => {
@@ -4049,6 +4104,9 @@ async function run() {
       assert.match(cloudPost.summary, /^Handoff from Claude \(.*\): review only\. Check the parser$/);
       assert.strictEqual(cloudPost.payload.body, 'edited\nbriefing', 'what the user reviewed is what travels');
       assert.strictEqual(cloudPost.payload.mode, 'reviewOnly');
+      // The test harness's git answers nothing: no remote, no branch, nothing pushed.
+      busSame([cloudPost.payload.pushed, 'branch' in cloudPost.payload, 'commit' in cloudPost.payload, 'remote' in cloudPost.payload],
+        [false, false, false, false], 'no branch or commit is claimed that the reader could not fetch');
       busSame(cloudPost.payload.origin, { session: await cloudProvider.sessionNameForInstance('claude') },
         'the answer is routed back to the source session');
       busSame(busSentList(cloudProvider).filter((e) => e.id === 'h1').map((e) => [e.target, e.agent]), [['dots', 'claude']]);

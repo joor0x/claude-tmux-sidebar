@@ -24,6 +24,10 @@
 
 - **The extension now lives in `extension/`.** The repository root holds `extension/`, `worker/`, `skill/` and `scripts/`. CI and the release workflow run from `extension/`; packaging passes `--baseContentUrl`/`--baseImagesUrl` so README links still resolve.
 
+### Fixed
+
+- **Cloud Handoff only names what a cloud agent can fetch.** Credentials are stripped from the remote URL whatever its form (`git+https://`, a raw `@` in the password, a token as user name, a token in the query string); before, some of these left the machine. The branch sent is the upstream's name, on the remote it tracks, and with unpushed commits the commit sent is the pushed tip instead of a local `HEAD` the reader cannot fetch; a branch that was never pushed sends no branch or commit and `pushed: false`. The briefing names the repository as `host/owner/repo`, states the sync state in words (*pushed, in sync*, *N newer local commits are not pushed*, *never been pushed*, *detached HEAD*), and the source agent is asked to say which commits to review.
+
 ## 0.17.0
 
 Agents across workspaces, keyboard navigation between agents, and IDE and Remote Control wiring for Claude sessions. Internally, `extension.js` is now split into modules and checked by CI.

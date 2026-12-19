@@ -14,6 +14,7 @@ const { runFile, tmuxPaneTarget, stripAnsi, delay } = require('../util');
 const { tmux } = require('../tmux');
 const { normalizedWorkspace } = require('../agents');
 const { extractMarkedBlock, sourceHandoffPrompt, findingsPrompt } = require('../handoff-prompts');
+const { cloudRepositoryState, cloudRepositoryLines } = require('../cloud-repo');
 const { paneIdentity, identityMatches, agentSessionInfo } = require('../launch');
 const {
   readBusConfig, busOutbox, busRememberSent, busReplyMode, busOneLine,
@@ -194,30 +195,33 @@ module.exports = {
   // What a cloud agent can actually reach: the remote, and whether the work it
   // is being handed has been pushed there.
   async cloudRepositoryFacts(gitCwd) {
-    const [remote, upstream, ahead, dirty, head] = await Promise.all([
-      runFile('git', ['remote', 'get-url', 'origin'], gitCwd),
-      runFile('git', ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'], gitCwd),
-      runFile('git', ['rev-list', '--count', '@{upstream}..HEAD'], gitCwd),
-      runFile('git', ['status', '--porcelain'], gitCwd),
-      runFile('git', ['rev-parse', 'HEAD'], gitCwd),
+    const git = (...args) => runFile('git', args, gitCwd);
+    const out = (result) => (result.ok ? result.out.trim() : '');
+    const [branch, head, dirty] = await Promise.all([
+      git('symbolic-ref', '--short', '-q', 'HEAD'), git('rev-parse', 'HEAD'), git('status', '--porcelain'),
     ]);
-    const facts = {
-      // Credentials embedded in a remote URL must never leave the machine.
-      remote: remote.ok ? remote.out.trim().replace(/^(\w+:\/\/)[^/@]+@/, '$1') : '',
-      upstream: upstream.ok ? upstream.out.trim() : '',
-      ahead: ahead.ok ? Number(ahead.out.trim()) || 0 : 0,
+    const raw = {
+      branch: out(branch),
+      head: out(head),
       dirty: dirty.ok ? dirty.out.split('\n').filter((line) => line.trim()).length : 0,
-      commit: head.ok ? head.out.trim() : '',
     };
-    const missing = [];
-    if (!facts.remote) missing.push('this repository has no "origin" remote');
-    else if (!facts.upstream) missing.push('the branch has never been pushed');
-    else if (facts.ahead) missing.push(`${facts.ahead} commit${facts.ahead === 1 ? ' is' : 's are'} not pushed`);
-    if (facts.dirty) missing.push(`${facts.dirty} file${facts.dirty === 1 ? ' has' : 's have'} uncommitted changes`);
-    facts.warning = missing.length
-      ? `A cloud agent only sees what is pushed: ${missing.join(', and ')}. Push first, or send anyway if the briefing stands on its own.`
-      : '';
-    return facts;
+    if (raw.branch) {
+      const [remote, merge] = await Promise.all([
+        git('config', '--get', `branch.${raw.branch}.remote`), git('config', '--get', `branch.${raw.branch}.merge`),
+      ]);
+      raw.upstreamRemote = out(remote);
+      raw.upstreamMerge = out(merge);
+    }
+    const remoteName = raw.upstreamRemote && raw.upstreamRemote !== '.' ? raw.upstreamRemote : 'origin';
+    const [url, upstreamSha, ahead] = await Promise.all([
+      git('remote', 'get-url', remoteName),
+      raw.upstreamRemote ? git('rev-parse', '--verify', '-q', '@{upstream}') : Promise.resolve({ ok: false }),
+      raw.upstreamRemote ? git('rev-list', '--count', '@{upstream}..HEAD') : Promise.resolve({ ok: false }),
+    ]);
+    raw.remoteUrl = out(url);
+    raw.upstreamSha = out(upstreamSha);
+    raw.ahead = out(ahead);
+    return cloudRepositoryState(raw);
   },
 
   updateHandoffDetails(message) {
@@ -309,7 +313,7 @@ module.exports = {
     const prompt = (transaction.findings ? findingsPrompt : sourceHandoffPrompt)(
       source, target, id, transaction.details, sourceLabel, targetLabel,
       cloud ? [
-        `${targetLabel} is a cloud agent: it cannot see this machine, only what has been pushed to the remote. Refer to files by repository path and say which branch and commit hold the work; do not rely on uncommitted or unpushed state.`,
+        `${targetLabel} is a cloud agent: it cannot see this machine, only what has been pushed to the remote. Refer to files by repository path and say which branch and commit hold the work, and for a review which commits or range to look at; do not rely on uncommitted or unpushed state.`,
         `Keep the whole handoff under ${CLOUD_AUTHORED_MAX} characters: it travels as one short message.`,
       ] : []
     );
@@ -446,8 +450,6 @@ module.exports = {
       const facts = repo.cloud || {};
       let authored = String(transaction.authored || '');
       if (authored.length > CLOUD_AUTHORED_MAX) authored = `${authored.slice(0, CLOUD_AUTHORED_MAX)}\n… (truncated)`;
-      const pushed = !facts.upstream ? 'not pushed'
-        : `${facts.upstream}${facts.ahead ? `, ${facts.ahead} local commit(s) not pushed` : ''}`;
       return [
         `Handoff from ${srcLabel} (local) to ${dstLabel}.`,
         '',
@@ -456,9 +458,7 @@ module.exports = {
         ...(details.trim() ? ['', 'Additional details from the user:', details] : []),
         '',
         'Repository:',
-        `- ${repo.name}${facts.remote ? ` (${facts.remote})` : ''}`,
-        `- Branch ${repo.branch} at ${facts.commit || repo.head}; remote: ${pushed}`,
-        ...(facts.dirty ? [`- ${facts.dirty} file(s) had uncommitted local changes you cannot see`] : []),
+        ...cloudRepositoryLines(repo.name, facts),
         '',
         modeInstruction,
         'When you are finished, close this message with a result: what you did and where (branch, commit, PR), or why you could not. That result is delivered back to the agent that asked.',
@@ -632,9 +632,12 @@ module.exports = {
     const where = repo.branch && repo.branch !== '(unavailable)' ? `${repo.name} @ ${repo.branch}` : repo.name;
     const about = busOneLine(transaction.details).slice(0, 160);
     const summary = `Handoff from ${sourceLabel} (${where}): ${modeName}${about ? `. ${about}` : ''}`.slice(0, BUS_SUMMARY_MAX);
-    const payload = { body: text, mode, handoff: id };
+    // Only what exists on the remote: the upstream's branch name and the
+    // pushed commit, never a local name or HEAD the reader cannot fetch.
+    const payload = { body: text, mode, handoff: id, pushed: !!facts.pushed };
     if (repo.name) payload.repo = repo.name;
-    if (repo.branch && repo.branch !== '(unavailable)') payload.branch = repo.branch;
+    if (facts.remote) payload.remote = facts.remote;
+    if (facts.branch) payload.branch = facts.branch;
     if (facts.commit) payload.commit = facts.commit;
     try {
       const session = await this.sessionNameForInstance(source);
