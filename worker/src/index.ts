@@ -7,20 +7,36 @@
 //   POST /ack                         mark a message done or failed, optionally
 //                                     answering its sender in the same call
 //   GET  /message/<id>                one message, its status and its replies
+//   GET  /messages?status=&target=&sender=&limit=
+//                                     what is on the bus, newest first, without
+//                                     payloads, plus a count per status
+//   POST /release                     put a claimed message back in the queue
+//   POST /maintenance                 run the housekeeping below now (or dry_run)
 //   POST /mcp                         the same operations as MCP tools
 //
 // Everything except /health needs `Authorization: Bearer <AGENT_BUS_TOKEN>`,
 // or `?token=` for clients that cannot set headers (a remote MCP connector URL).
+//
+// Housekeeping runs on a cron trigger (wrangler.toml): a message claimed more
+// than RELEASE_AFTER_MINUTES ago and never closed goes back to pending, and one
+// closed more than PURGE_AFTER_DAYS ago is deleted. 0 turns either off.
 
 export interface Env {
   DB: D1Database;
   AGENT_BUS_TOKEN?: string;
+  RELEASE_AFTER_MINUTES?: string;
+  PURGE_AFTER_DAYS?: string;
 }
 
 const SUMMARY_MAX = 300;
 const PAYLOAD_MAX = 8000;
 const LIMIT_MAX = 10;
 const LIMIT_DEFAULT = 5;
+const LIST_MAX = 100;
+const LIST_DEFAULT = 20;
+const STATUSES = ['pending', 'claimed', 'done', 'failed'];
+const RELEASE_AFTER_MINUTES = 30;
+const PURGE_AFTER_DAYS = 30;
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 
 interface MessageRow {
@@ -198,6 +214,91 @@ async function getMessage(env: Env, input: Record<string, unknown>) {
     'SELECT * FROM messages WHERE reply_to = ?1 ORDER BY created_at ASC LIMIT 20',
   ).bind(id).all<MessageRow>();
   return { ...present(row), replies: results.map(present) };
+}
+
+// ---- seeing what is there, and housekeeping ---------------------------------------
+
+// Everything on the bus, newest first. No payloads: a list is for finding a
+// message, GET /message/<id> is for reading it.
+async function listMessages(env: Env, input: Record<string, unknown>) {
+  const given = (key: string) => (typeof input[key] === 'string' && (input[key] as string).trim() ? input[key] : null);
+  const status = given('status') as string | null;
+  if (status && !STATUSES.includes(status)) {
+    throw new BusError(400, `status must be one of ${STATUSES.join(', ')}`);
+  }
+  const target = given('target') ? agentName(input.target, 'target') : null;
+  const sender = given('sender') ? agentName(input.sender, 'sender') : null;
+  const wanted = Number(input.limit ?? LIST_DEFAULT);
+  const limit = Number.isFinite(wanted) ? Math.min(LIST_MAX, Math.max(1, Math.trunc(wanted))) : LIST_DEFAULT;
+
+  const [listed, counted] = await env.DB.batch<Record<string, unknown>>([
+    env.DB.prepare(
+      `SELECT id, sender, target, status, summary, created_at, claimed_at, done_at, reply_to
+       FROM messages
+       WHERE (?1 IS NULL OR status = ?1) AND (?2 IS NULL OR target = ?2) AND (?3 IS NULL OR sender = ?3)
+       ORDER BY created_at DESC LIMIT ?4`,
+    ).bind(status, target, sender, limit),
+    env.DB.prepare('SELECT status, count(*) AS n, min(created_at) AS oldest FROM messages GROUP BY status'),
+  ]);
+  // The counts are for the whole bus, whatever the filter.
+  const counts: Record<string, { count: number; oldest: string | null }> = {};
+  for (const name of STATUSES) counts[name] = { count: 0, oldest: null };
+  for (const row of counted?.results ?? []) {
+    counts[String(row.status)] = { count: Number(row.n), oldest: (row.oldest as string | null) ?? null };
+  }
+  const messages = listed?.results ?? [];
+  return { counts, count: messages.length, messages };
+}
+
+// Back to the queue: for a message whose reader claimed it and will not finish.
+async function releaseMessage(env: Env, input: Record<string, unknown>) {
+  const id = typeof input.id === 'string' ? input.id.trim() : '';
+  if (!id) throw new BusError(400, 'id is required');
+  const row = await env.DB.prepare(
+    `UPDATE messages SET status = 'pending', claimed_at = NULL
+     WHERE id = ?1 AND status = 'claimed' RETURNING *`,
+  ).bind(id).first<MessageRow>();
+  if (row) return present(row);
+  const existing = await env.DB.prepare('SELECT status FROM messages WHERE id = ?1').bind(id)
+    .first<{ status: string }>();
+  if (!existing) throw new BusError(404, `no message with id ${id}`);
+  throw new BusError(409, `message ${id} is ${existing.status}, not claimed`);
+}
+
+function threshold(value: string | undefined, fallback: number): number {
+  const n = value === undefined || value === '' ? fallback : Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+// What the cron trigger does. With dry_run it only counts.
+async function maintain(env: Env, input: Record<string, unknown> = {}) {
+  const dryRun = input.dry_run === true || input.dry_run === 'true' || input.dry_run === '1';
+  const releaseAfter = threshold(env.RELEASE_AFTER_MINUTES, RELEASE_AFTER_MINUTES);
+  const purgeAfter = threshold(env.PURGE_AFTER_DAYS, PURGE_AFTER_DAYS);
+  const now = Date.now();
+  const stale = `status = 'claimed' AND claimed_at < ?1`;
+  const old = `status IN ('done', 'failed') AND done_at < ?1`;
+
+  const run = async (enabled: boolean, where: string, before: string, change: string) => {
+    if (!enabled) return 0;
+    if (dryRun) {
+      const row = await env.DB.prepare(`SELECT count(*) AS n FROM messages WHERE ${where}`).bind(before)
+        .first<{ n: number }>();
+      return row?.n ?? 0;
+    }
+    const done = await env.DB.prepare(`${change} WHERE ${where}`).bind(before).run();
+    return done.meta.changes ?? 0;
+  };
+
+  const released = await run(
+    releaseAfter > 0, stale, new Date(now - releaseAfter * 60_000).toISOString(),
+    `UPDATE messages SET status = 'pending', claimed_at = NULL`,
+  );
+  const purged = await run(
+    purgeAfter > 0, old, new Date(now - purgeAfter * 86_400_000).toISOString(),
+    'DELETE FROM messages',
+  );
+  return { dry_run: dryRun, release_after_minutes: releaseAfter, purge_after_days: purgeAfter, released, purged };
 }
 
 // ---- auth ----------------------------------------------------------------------
@@ -405,11 +506,19 @@ export default {
       if (request.method === 'GET' && /^\/message\/[^/]+$/.test(path)) {
         return json(await getMessage(env, { id: decodeURIComponent(path.slice('/message/'.length)) }));
       }
+      if (route === 'GET /messages') return json(await listMessages(env, Object.fromEntries(url.searchParams)));
+      if (route === 'POST /release') return json(await releaseMessage(env, await bodyObject(request)));
+      if (route === 'POST /maintenance') return json(await maintain(env, await bodyObject(request)));
       return json({ error: 'not found' }, 404);
     } catch (error) {
       if (error instanceof BusError) return json({ error: error.message }, error.status);
       console.error(error);
       return json({ error: 'internal error' }, 500);
     }
+  },
+
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    const { released, purged } = await maintain(env);
+    if (released || purged) console.log(`agent-bus maintenance: released ${released}, purged ${purged}`);
   },
 } satisfies ExportedHandler<Env>;

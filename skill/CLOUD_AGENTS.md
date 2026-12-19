@@ -42,7 +42,8 @@ repeat its token.
      commit, PR URL) in one or two sentences, max 300 characters.
      Put findings and details in `result_body`.
    - Not done: `id`, `status: "failed"`, `result`: why, or the question you need
-     answered. Never leave a claimed message open.
+     answered. Never leave a claimed message open: after 30 minutes without
+     an ack the bus offers it to the next reader again.
 5. Repeat from step 1 until the inbox is empty.
 
 A message with `reply_to` answers something you asked earlier: use it to carry

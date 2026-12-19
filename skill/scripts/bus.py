@@ -181,6 +181,23 @@ def cmd_status(args):
     return request("GET", "/message/" + urllib.parse.quote(args.id, safe=""))
 
 
+def cmd_list(args):
+    query = {"limit": args.limit}
+    for key in ("status", "target", "sender"):
+        value = getattr(args, key)
+        if value:
+            query[key] = value
+    return request("GET", "/messages", query=query)
+
+
+def cmd_release(args):
+    return request("POST", "/release", body={"id": args.id})
+
+
+def cmd_maintain(args):
+    return request("POST", "/maintenance", body={"dry_run": args.dry_run})
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="bus.py", description="agent-bus: asynchronous messages between agents")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -213,6 +230,22 @@ def main(argv=None):
     status = sub.add_parser("status", help="look up a message you sent: its status and its replies")
     status.add_argument("--id", required=True)
     status.set_defaults(func=cmd_status)
+
+    # For the human: what is on the bus, and housekeeping.
+    listing = sub.add_parser("list", help="what is on the bus, newest first, with a count per status")
+    listing.add_argument("--status", choices=("pending", "claimed", "done", "failed"))
+    listing.add_argument("--target", help="only messages addressed to this agent")
+    listing.add_argument("--from", dest="sender", help="only messages sent by this agent")
+    listing.add_argument("--limit", type=int, default=20, choices=range(1, 101), metavar="1..100")
+    listing.set_defaults(func=cmd_list)
+
+    release = sub.add_parser("release", help="put a claimed message back in the queue")
+    release.add_argument("--id", required=True)
+    release.set_defaults(func=cmd_release)
+
+    maintain = sub.add_parser("maintain", help="release stale claims and delete old closed messages now")
+    maintain.add_argument("--dry-run", action="store_true", help="only count what would change")
+    maintain.set_defaults(func=cmd_maintain)
 
     args = parser.parse_args(argv)
     print(json.dumps(args.func(args), indent=2, ensure_ascii=False))

@@ -55,6 +55,9 @@ python3 ~/.config/agent-bus/bus.py pull --target claude --claim --id <id>
 python3 ~/.config/agent-bus/bus.py ack --id <id> [--failed]
 python3 ~/.config/agent-bus/bus.py ack --id <id> --result "LGTM, merged" [--result-body "..."]   # close and answer
 python3 ~/.config/agent-bus/bus.py status --id <id>                  # a message you sent: status and replies
+python3 ~/.config/agent-bus/bus.py list [--status claimed] [--target duet] [--from claude] [--limit 50]
+python3 ~/.config/agent-bus/bus.py release --id <id>                 # a claimed message back to the queue
+python3 ~/.config/agent-bus/bus.py maintain [--dry-run]              # run the housekeeping now
 ```
 
 ### 3. Connect a cloud agent over MCP
@@ -110,7 +113,27 @@ Every route except `GET /health` needs `Authorization: Bearer <token>` or `?toke
 | `GET /inbox?target=<agent>&claim=<true\|false>&limit=<1..10>[&id=<id>]` | Pending messages for `target` and for `any`, oldest first. With `claim=true` they are claimed in a single `UPDATE … RETURNING`, so two readers never get the same message. |
 | `POST /ack` | `{"id", "status": "done" \| "failed", "result"?, "result_body"?, "sender"?}`. With `result` (max 300 characters) a reply to the sender is stored in the same transaction and returned as `reply: {id, target}`. `404` unknown id, `409` already closed. |
 | `GET /message/<id>` | The message, with its `status` and its `replies` (oldest first). Changes nothing. |
+| `GET /messages?status=&target=&sender=&limit=<1..100>` | What is on the bus, newest first and without payloads, plus `counts` per status for the whole bus (`count`, `oldest`). All filters are optional. |
+| `POST /release` | `{"id"}`: a claimed message goes back to pending. `404` unknown id, `409` not claimed. |
+| `POST /maintenance` | `{"dry_run"?}`: runs the housekeeping now and returns `released` and `purged`. With `dry_run` it only counts. |
 | `POST /mcp` | JSON-RPC 2.0 (MCP Streamable HTTP, stateless, JSON responses). |
+
+### Housekeeping
+
+A cron trigger runs every 10 minutes (`[triggers]` in `worker/wrangler.toml`):
+
+- A message **claimed more than 30 minutes ago and never closed** goes back to
+  pending, so a reader that died does not take the message with it. The other
+  side of that: a reader that is still working after 30 minutes sees its
+  message offered again, and whoever claims next repeats the work. Raise
+  `RELEASE_AFTER_MINUTES` if your agents take longer. (The original reader's
+  `ack` still succeeds.)
+- A message **closed (done or failed) more than 30 days ago** is deleted
+  (`PURGE_AFTER_DAYS`). Pending and claimed messages are never deleted.
+
+Set either variable to `0` in `wrangler.toml` to turn it off, then redeploy.
+`bus.py list` shows what is there; `bus.py maintain --dry-run` shows what the
+next run would change.
 
 ### Security notes
 

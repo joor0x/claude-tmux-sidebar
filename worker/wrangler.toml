@@ -10,6 +10,14 @@ binding = "DB"
 database_name = "agent-bus"
 database_id = "e4101d96-1b18-480c-b9a7-78689542f1b4"
 
+# Housekeeping (see `maintain` in src/index.ts). 0 turns either one off.
+[triggers]
+crons = ["*/10 * * * *"]
+
+[vars]
+RELEASE_AFTER_MINUTES = "30"   # a claimed message never closed goes back to pending
+PURGE_AFTER_DAYS = "30"        # a done or failed message is deleted
+
 # The shared secret is NOT kept here. Set it with:
 #   npx wrangler secret put AGENT_BUS_TOKEN
 # For `wrangler dev`, put AGENT_BUS_TOKEN=... in .dev.vars (git-ignored).

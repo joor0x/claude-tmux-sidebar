@@ -61,6 +61,8 @@ on stderr. If it says the bus is not configured, tell the human and stop.
    (branch, commit, PR) in a sentence or two, with `--result-body` for details.
    The result reaches the sender as a reply linked to their request. If you
    could not do it, `ack --id <id> --failed --result "..."` saying why.
+   Never leave a claimed message open: after 30 minutes without an `ack` the
+   bus offers it to the next reader again.
 4. A message with `reply_to` is the answer to an earlier request: use it to
    continue that work. Close it with a plain `ack --id <id>`; answer it only if
    it asks something.
