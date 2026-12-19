@@ -1,9 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.18.0
+
+Cloud agent messaging and handoff over agent-bus, session restore after a host restart, subfolder agents, host-wide tmux session management, Arbiter participant and timeout controls, project initialization, keyboard shortcuts picker, and fullscreen TUI scrolling.
 
 ### Added
 
+- **Real scrollbar and mouse wheel for fullscreen TUIs.** Captures `alternate_on` and pane mouse flags on each frame: in alternate-screen apps the wheel and PageUp/PageDown are forwarded as SGR/X10 mouse events instead of loading tmux scrollback, while normal panes reserve scrollback height for a real draggable scrollbar before history loads.
+- **Host-wide tmux session manager and `killOnExit`** (*AgentMux: List / Manage all tmux sessions on this host…*, `claudeTmux.manageHostSessions`). Groups every session on the host by workspace, other active agents, exited/orphaned sessions (including deleted folders and stale control clients) and external sessions, with single-session actions and confirmed bulk kill. Adds a *Kill session* action in *Show agents in other workspaces* and on stopped-agent notifications, recognizes AgentMux-stamped sessions during cleanup regardless of prefix changes, and adds the opt-in `claudeTmux.killOnExit` setting for detached single-window idle shells.
 - **Keyboard shortcuts list** (*AgentMux: Keyboard shortcuts…*, `claudeTmux.showKeybindings`, also in the view's `…` menu). One searchable list of every AgentMux shortcut: the window-wide ones it contributes (picking one runs it) and the keys the side bar handles itself (Shift+Enter, Shift+PageUp, Alt+↑, Alt+1…9, F6…). *Customize in Keyboard Shortcuts…* opens the editor filtered to AgentMux, which is where your own overrides show.
 - **Restore sessions after a host restart** (`claudeTmux.restoreAfterReboot`: `off` (default), `ask`, `auto`; *AgentMux: Restore sessions lost to a host restart…*, `claudeTmux.restoreSessions`). tmux keeps nothing across a reboot, so with the setting on AgentMux records which sessions it runs in the workspace and, the next time the side bar opens and they are gone, creates them again: same tmux session name, same folder (subfolder sessions included, with their workspace stamp), same tab and custom label, the agent resuming the conversation it was in.
   - **`ask`** offers it in a notification; **`auto`** restores without asking after a reboot, and still asks when only the tmux server stopped (a `tmux kill-server` you ran yourself should not bring agents back unprompted). *Discard* forgets the offer; the command can still restore it until the window closes.

@@ -2,7 +2,7 @@
   "name": "claude-tmux-sidebar",
   "displayName": "AgentMux (joor0x fork) — Claude, Codex, OpenCode, Hermes, Pi, Antigravity & Devin in tmux",
   "description": "Seven agents, one terminal flow — plus free mode, which mirrors any tmux session you already have: switch fast and hand off work intelligently between Claude Code, Codex, OpenCode, Hermes, Pi, Google Antigravity and Devin in tmux.",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "publisher": "joor0x",
   "license": "MIT",
   "icon": "icon.png",
@@ -791,7 +791,11 @@
         },
         "claudeTmux.busDeliverReplies": {
           "type": "string",
-          "enum": ["manual", "notify", "auto"],
+          "enum": [
+            "manual",
+            "notify",
+            "auto"
+          ],
           "enumDescriptions": [
             "Replies only show up in the agent-bus inbox count; you hand them over yourself.",
             "A notification offers to hand the reply to the session that asked.",
