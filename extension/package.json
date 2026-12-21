@@ -47,6 +47,12 @@
   },
   "homepage": "https://github.com/joor0x/claude-tmux-sidebar#readme",
   "activationEvents": [],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "AgentMux launches CLI coding agents and interacts with tmux sessions in the workspace."
+    }
+  },
   "main": "./extension.js",
   "bin": {
     "agentmux": "./bin/agentmux"
@@ -565,6 +571,7 @@
         },
         "claudeTmux.claudeArgs": {
           "type": "string",
+          "scope": "machine",
           "default": "--dangerously-skip-permissions --ide",
           "description": "Arguments passed to `claude` when starting or resuming a session."
         },
@@ -588,16 +595,19 @@
         },
         "claudeTmux.codexArgs": {
           "type": "string",
+          "scope": "machine",
           "default": "--no-alt-screen",
           "description": "Arguments passed to `codex` when starting or resuming a session. `--no-alt-screen` preserves terminal scrollback."
         },
         "claudeTmux.codexFullAccess": {
           "type": "boolean",
+          "scope": "machine",
           "default": true,
           "description": "Start and resume Codex with Full Access (`--dangerously-bypass-approvals-and-sandbox`). This disables approval prompts and sandbox protection; turn it off when working in an untrusted repository."
         },
         "claudeTmux.codexHooks": {
           "type": "boolean",
+          "scope": "machine",
           "default": true,
           "description": "Pass Codex's native lifecycle hooks (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Stop) at launch, so Codex reports working / needs input / done as ground truth instead of leaving them to screen heuristics. The hooks are passed per launch with -c and never written into your config.toml. Codex asks once to trust the hook commands (\"N hooks need review\" — press t); until you do, they stay inactive and the notify program still reports done. Requires claudeTmux.stateHooks. Needs Codex 0.147 or newer."
         },
@@ -608,11 +618,13 @@
         },
         "claudeTmux.codexReadClaudeRules": {
           "type": "boolean",
+          "scope": "machine",
           "default": true,
           "description": "Use per-launch developer instructions to make Codex recursively read every Markdown file under workspace `.claude`. The files are not modified. An explicit developer_instructions value in codexArgs takes precedence."
         },
         "claudeTmux.opencodeArgs": {
           "type": "string",
+          "scope": "machine",
           "default": "--auto",
           "description": "Arguments passed to `opencode` when starting or resuming a session. `--auto` auto-approves permissions that are not explicitly denied; remove it to be prompted instead."
         },
@@ -623,6 +635,7 @@
         },
         "claudeTmux.hermesArgs": {
           "type": "string",
+          "scope": "machine",
           "default": "--cli --yolo",
           "description": "Arguments passed to `hermes` (Nous Research) when starting or resuming a session. `--cli` runs the classic REPL, which keeps real tmux scrollback in the mirror; use `--tui` for the Ink terminal UI instead (an alternate-screen app, so tmux keeps no scrollback for it). `--yolo` bypasses dangerous-command approval prompts — remove it to be asked. The persistent approval policy is `approvals.mode` in ~/.hermes/config.yaml."
         },
@@ -633,6 +646,7 @@
         },
         "claudeTmux.piArgs": {
           "type": "string",
+          "scope": "machine",
           "default": "",
           "description": "Arguments passed to `pi` (Earendil) when starting or resuming a session. Empty by default, and deliberately so: pi ships no sandbox and no per-tool approval prompts, so there is no permission flag to bypass — the agent already acts freely. The one prompt pi does show is a first-run project-trust question, which decides whether to load the REPOSITORY's own .pi settings, extensions and skills; add `-a` to answer it automatically for every run, or answer it once in the pane and pi remembers the folder."
         },
@@ -643,6 +657,7 @@
         },
         "claudeTmux.antigravityArgs": {
           "type": "string",
+          "scope": "machine",
           "default": "--dangerously-skip-permissions",
           "description": "Arguments passed to `agy` (Google Antigravity) when starting or resuming a session. Antigravity exposes no state-hook mechanism, so its live state is inferred from the pane."
         },
@@ -653,6 +668,7 @@
         },
         "claudeTmux.devinArgs": {
           "type": "string",
+          "scope": "machine",
           "default": "",
           "description": "Arguments passed to `devin` (Cognition Devin CLI) when starting or resuming a session."
         },
@@ -680,6 +696,7 @@
         },
         "claudeTmux.fontFamily": {
           "type": "string",
+          "scope": "machine",
           "default": "",
           "description": "Font for the mirror. Empty = inherit terminal.integrated.fontFamily (so Nerd Font / Powerline glyphs match your real terminal)."
         },
@@ -690,6 +707,7 @@
         },
         "claudeTmux.cursorStyle": {
           "type": "string",
+          "scope": "machine",
           "enum": [
             "block",
             "bar",
@@ -700,6 +718,7 @@
         },
         "claudeTmux.autoResume": {
           "type": "boolean",
+          "scope": "machine",
           "default": false,
           "description": "When the side bar opens and no Claude session is running, automatically resume the folder's most recent Claude conversation. Disabled by default so tabs only appear after an explicit start or an existing tmux session is detected."
         },
@@ -736,6 +755,7 @@
         },
         "claudeTmux.crossWorkspace": {
           "type": "string",
+          "scope": "machine",
           "enum": [
             "off",
             "ask",
@@ -761,6 +781,7 @@
         },
         "claudeTmux.stateHooks": {
           "type": "boolean",
+          "scope": "machine",
           "default": true,
           "description": "Launch Claude with generated lifecycle hooks and Codex with a notify program that stamp ground-truth state (working / needs-input / done, current tool) into tmux pane options. Skipped when your own --settings or notify configuration is present."
         },
@@ -773,6 +794,12 @@
           "type": "boolean",
           "default": true,
           "description": "Show account rate-limit bars in the footer. Sources: Codex's local rollout logs and Claude's status line payload (a no-op statusLine is added to the generated --settings only when your own Claude settings define none), plus `codexbar usage --json` when the CodexBar CLI is installed — which covers every provider it is configured for (devin, antigravity, opencode, …)."
+        },
+        "claudeTmux.claudeOauthUsage": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": false,
+          "description": "Opt-in: read Claude Code's local OAuth access token from ~/.claude/.credentials.json and query https://api.anthropic.com/api/oauth/usage for usage-limit bars when claudeTmux.usageLimits is enabled. Off by default; local status line data is used without touching credentials."
         },
         "claudeTmux.eventLog": {
           "type": "boolean",
@@ -791,6 +818,7 @@
         },
         "claudeTmux.busDeliverReplies": {
           "type": "string",
+          "scope": "machine",
           "enum": [
             "manual",
             "notify",
@@ -820,11 +848,13 @@
         },
         "claudeTmux.handoffTodoFile": {
           "type": "string",
+          "scope": "machine",
           "default": "tasks/todo.md",
           "description": "Workspace-relative task file whose content (capped) is included in handoff briefings. Empty disables."
         },
         "claudeTmux.handoffVerifyCommand": {
           "type": "string",
+          "scope": "machine",
           "default": "",
           "description": "Optional command (e.g. 'npm run check') executed once at handoff-draft time, in the workspace, with a 60s timeout; its output tail is included in the briefing. Requires a trusted workspace. Empty disables."
         },
@@ -843,6 +873,7 @@
         },
         "claudeTmux.detectionRules": {
           "type": "object",
+          "scope": "machine",
           "default": {},
           "markdownDescription": "Per-agent detection rules used when an agent reports no lifecycle state. Keys are agent ids (claude, codex, opencode, hermes, pi, antigravity, devin, or the id of any `claudeTmux.customAgents` entry). Each agent may set `needsInput`, `working` and `hold`; the same keys nested under `title` are matched against the pane title instead and are evaluated first.\n\nAn entry is a case-insensitive regular expression, an array of expressions that must **all** match, or `{ \"region\": \"foot\", \"match\": \"...\" }` to match somewhere other than the list default. Regions: `body` (the last 12 lines minus the prompt box — the default for needsInput, and what stops your own typing from reading as the agent asking), `tail` (the last 12 lines, default for working and hold), `foot` (the last 5 lines, i.e. the mode/status line), `head` (the first 20 lines), `prompt` (the prompt box), `dialog` (below the last rule the TUI drew), `screen`, `title`.\n\nA `hold` rule freezes the status instead of setting one — that is how a transcript viewer or a settings picker stops the decay timer from walking a working agent down to idle. A provided array REPLACES the built-in list, so `[]` disables a noisy rule. Run **AgentMux: Explain the active agent's state** to see every loaded rule and which one matched.",
           "additionalProperties": {
@@ -914,6 +945,7 @@
         },
         "claudeTmux.customAgents": {
           "type": "array",
+          "scope": "machine",
           "default": [],
           "markdownDescription": "Free mode — extra agent tabs declared here instead of shipped in a release. Two shapes:\n\n- **Launch** `{ \"id\": \"aider\", \"label\": \"Aider\", \"command\": \"aider\", \"args\": \"--yes\" }` — AgentMux manages it exactly like a built-in agent: its own tmux session, presence, status, input, handoffs, arbiter and cleanup.\n- **Mirror** `{ \"id\": \"build\", \"label\": \"Build\", \"session\": \"my-build-loop\" }` — the tab mirrors a tmux session **you** started. AgentMux never creates, restarts or cleans up such a session; it only shows it and types into it, and it is the one kind of tab not tied to the workspace root.\n\nA mirror added from the UI (**AgentMux: Mirror an existing tmux session (free mode)…** or the ＋ menu) is remembered in this window only — stored in workspace state, so it can never appear in your other windows. A `session` entry written here by hand follows the setting's scope: in user settings it is shared by every window, which is the deliberate way to mirror the same session everywhere. Changes take effect after a window reload. Max 12 entries.",
           "items": {
@@ -1021,6 +1053,7 @@
         },
         "claudeTmux.restoreAfterReboot": {
           "type": "string",
+          "scope": "machine",
           "enum": [
             "off",
             "ask",

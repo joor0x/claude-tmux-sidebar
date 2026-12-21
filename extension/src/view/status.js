@@ -449,7 +449,11 @@ module.exports = {
     if (now - (this._externalAt || 0) > 300000 && !this._externalBusy) {
       this._externalAt = now;
       this._externalBusy = true;
-      Promise.all([execAgyUsage().then(limitsFromAgy), readClaudeOauthLimits(), execCodexbarJson()])
+      Promise.all([
+        execAgyUsage().then(limitsFromAgy),
+        cfg().get('claudeOauthUsage') === true ? readClaudeOauthLimits() : Promise.resolve(null),
+        execCodexbarJson(),
+      ])
         .then(([agy, claudeOauth, codexbarText]) => {
           this._externalBusy = false;
           const native = {};
