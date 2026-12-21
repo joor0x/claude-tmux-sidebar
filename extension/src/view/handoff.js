@@ -10,7 +10,9 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { cfg, workspaceFolder } = require('../config');
-const { runFile, tmuxPaneTarget, stripAnsi, delay } = require('../util');
+const {
+  runFile, tmuxPaneTarget, stripAnsi, delay, normalizedPath, hasSymlinkSegment, writeFileNoFollowSync, writeFileNoFollow,
+} = require('../util');
 const { tmux } = require('../tmux');
 const { normalizedWorkspace } = require('../agents');
 const { extractMarkedBlock, sourceHandoffPrompt, findingsPrompt } = require('../handoff-prompts');
@@ -55,11 +57,15 @@ module.exports = {
 
   // Create an agent's channel directory, git-ignored like the root one.
   ensureChannelDir(agent) {
+    const cwd = (agent && this.instanceCwd(agent)) || workspaceFolder();
     const dir = this.channelDir(agent);
-    if (!dir) return null;
+    if (!cwd || !dir || hasSymlinkSegment(dir, cwd)) return null;
     fs.mkdirSync(dir, { recursive: true });
+    if (hasSymlinkSegment(dir, cwd)) return null;
     const ignore = path.join(dir, '.gitignore');
-    if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n');
+    if (!fs.existsSync(ignore) && !hasSymlinkSegment(ignore, cwd)) {
+      writeFileNoFollowSync(ignore, '*\n', { mode: 0o644 });
+    }
     return dir;
   },
 
@@ -67,8 +73,9 @@ module.exports = {
   channelDirs() {
     const dirs = new Set();
     for (const agent of [null, ...this.instanceIds()]) {
+      const cwd = (agent && this.instanceCwd(agent)) || workspaceFolder();
       const dir = this.channelDir(agent);
-      if (dir) dirs.add(dir);
+      if (cwd && dir && !hasSymlinkSegment(dir, cwd)) dirs.add(dir);
     }
     return [...dirs];
   },
@@ -90,7 +97,10 @@ module.exports = {
         for (const f of fs.readdirSync(dir)) {
           if (!/^(draft-|handoff-|ack-|answer-|paste-)/.test(f)) continue;
           const full = path.join(dir, f);
-          try { if (fs.statSync(full).mtimeMs < cutoff) fs.unlinkSync(full); } catch { /* raced */ }
+          try {
+            const st = fs.lstatSync(full);
+            if (!st.isSymbolicLink() && st.mtimeMs < cutoff) fs.unlinkSync(full);
+          } catch { /* raced */ }
         }
       }
     } catch { /* best-effort */ }
@@ -212,9 +222,10 @@ module.exports = {
       raw.upstreamRemote = out(remote);
       raw.upstreamMerge = out(merge);
     }
-    const remoteName = raw.upstreamRemote && raw.upstreamRemote !== '.' ? raw.upstreamRemote : 'origin';
+    const remoteName = raw.upstreamRemote && raw.upstreamRemote !== '.' && !String(raw.upstreamRemote).startsWith('-')
+      ? String(raw.upstreamRemote).trim() : 'origin';
     const [url, upstreamSha, ahead] = await Promise.all([
-      git('remote', 'get-url', remoteName),
+      git('remote', 'get-url', '--', remoteName),
       raw.upstreamRemote ? git('rev-parse', '--verify', '-q', '@{upstream}') : Promise.resolve({ ok: false }),
       raw.upstreamRemote ? git('rev-list', '--count', '@{upstream}..HEAD') : Promise.resolve({ ok: false }),
     ]);
@@ -374,9 +385,17 @@ module.exports = {
     }
     const todoFile = String(cfg().get('handoffTodoFile') ?? 'tasks/todo.md').trim();
     let todoText = '';
-    if (todoFile && !todoFile.includes('..')) {
+    if (todoFile && !todoFile.includes('..') && !path.isAbsolute(todoFile)) {
       for (const base of [...new Set([gitCwd, cwd])]) {
-        try { todoText = fs.readFileSync(path.join(base, todoFile), 'utf8').slice(0, 2000).trim(); break; } catch { /* absent */ }
+        try {
+          const candidate = path.join(base, todoFile);
+          if (hasSymlinkSegment(candidate, base)) continue;
+          const normBase = normalizedPath(base);
+          const resolved = fs.realpathSync.native(candidate);
+          if (resolved !== normBase && !resolved.startsWith(normBase + path.sep)) continue;
+          todoText = fs.readFileSync(resolved, 'utf8').slice(0, 2000).trim();
+          break;
+        } catch { /* absent */ }
       }
     }
     const resumePointers = [];
@@ -556,11 +575,13 @@ module.exports = {
     transaction.usedFile = false;
     if (handoffFile) {
       try {
+        const targetCwd = this.instanceCwd(target) || workspaceFolder();
         this.eventLog.ensureDir();
-        this.ensureChannelDir(target);
-        fs.promises.unlink(this.channelFile(`ack-${id}`, target)).catch(() => {});
-        await fs.promises.writeFile(handoffFile, text);
-        transaction.usedFile = true;
+        if (this.ensureChannelDir(target) && !hasSymlinkSegment(handoffFile, targetCwd)) {
+          fs.promises.unlink(this.channelFile(`ack-${id}`, target)).catch(() => {});
+          await writeFileNoFollow(handoffFile, text, { mode: 0o600 });
+          transaction.usedFile = true;
+        }
       } catch { transaction.usedFile = false; }
     }
     const payload = transaction.usedFile

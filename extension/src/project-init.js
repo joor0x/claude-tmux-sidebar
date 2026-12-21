@@ -10,6 +10,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { normalizedPath, writeFileNoFollowSync } = require('./util');
 
 const BLOCK_START = '<!-- agentmux:start';
 const BLOCK_END = '<!-- agentmux:end -->';
@@ -76,12 +77,25 @@ function planProjectInit(root) {
 }
 
 // Writes the steps that change something; a step that could not be written
-// comes back with `failed: true`.
+// comes back with `failed: true`. Symlinks pointing outside the project root
+// are refused so an untrusted repo cannot redirect writes out of the workspace.
 function applyProjectInit(steps) {
   return steps.map((step) => {
     if (step.text == null) return step;
     try {
-      fs.writeFileSync(step.file, step.text, 'utf8');
+      const root = path.dirname(step.file);
+      const normRoot = normalizedPath(root);
+      let isSymlink = false;
+      try { isSymlink = fs.lstatSync(step.file).isSymbolicLink(); } catch { isSymlink = false; }
+      if (isSymlink) {
+        const resolved = fs.realpathSync(step.file);
+        if (resolved !== normRoot && !resolved.startsWith(normRoot + path.sep)) {
+          return { ...step, failed: true };
+        }
+        fs.writeFileSync(resolved, step.text, 'utf8');
+      } else {
+        writeFileNoFollowSync(step.file, step.text, { mode: 0o644 });
+      }
       return step;
     } catch {
       return { ...step, failed: true };

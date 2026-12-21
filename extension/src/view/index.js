@@ -6,7 +6,7 @@ const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
 const { cfg, workspaceFolder } = require('../config');
-const { normalizedPath } = require('../util');
+const { normalizedPath, escapeTmuxFormat } = require('../util');
 const { TMUX_PROBE_TIMEOUT_MS, tmux, PipeTap } = require('../tmux');
 const {
   AGENTS, AGENT_IDS, derivedAccent, derivedMark, mirroredSessionNames, agentTypeOf, agentSpec,
@@ -484,7 +484,7 @@ class ClaudeTmuxView {
       }
       if (cfg().get('tmuxStatusBar') !== false) {
         await tmux(['set-option', '-t', s, 'status-right',
-          ` AgentMux · ${this.instanceLabel(id)}#{?@agentmux_state, · #{@agentmux_state},}#{?@agentmux_tool, · #{@agentmux_tool},} `]);
+          ` AgentMux · ${escapeTmuxFormat(this.instanceLabel(id))}#{?@agentmux_state, · #{@agentmux_state},}#{?@agentmux_tool, · #{@agentmux_tool},} `]);
       }
     }
     this.postAgents();

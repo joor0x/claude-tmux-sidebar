@@ -107,7 +107,111 @@ function expandHome(value) {
   return text;
 }
 
+// Escape tmux format sequences (#(...), #{...}) and strip control bytes before
+// embedding workspace/user-influenced strings into tmux status-right.
+function escapeTmuxFormat(value) {
+  return String(value || '').replace(/[\x00-\x1f\x7f]/g, '').replace(/#/g, '##');
+}
+
+// True when `targetPath` escapes `baseDir` or any existing path segment below
+// `baseDir` is a symbolic link. Fails closed on unexpected stat errors.
+function hasSymlinkSegment(targetPath, baseDir) {
+  if (!targetPath || !baseDir) return true;
+  const baseAbs = path.resolve(baseDir);
+  const targetAbs = path.resolve(targetPath);
+  const rel = path.relative(baseAbs, targetAbs);
+  if (rel === '') return false;
+  if (rel.startsWith('..') || path.isAbsolute(rel)) return true;
+  let cur = baseAbs;
+  for (const part of rel.split(path.sep)) {
+    if (!part || part === '.') continue;
+    cur = path.join(cur, part);
+    try {
+      if (fs.lstatSync(cur).isSymbolicLink()) return true;
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return false;
+      return true;
+    }
+  }
+  return false;
+}
+
+// Write or append to a file without following a symlink at the final path.
+function writeFileNoFollowSync(filePath, content, { append = false, mode = 0o600 } = {}) {
+  const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT
+    | (append ? fs.constants.O_APPEND : fs.constants.O_TRUNC)
+    | (fs.constants.O_NOFOLLOW || 0);
+  const fd = fs.openSync(filePath, flags, mode);
+  try {
+    if (Buffer.isBuffer(content)) fs.writeFileSync(fd, content);
+    else fs.writeFileSync(fd, String(content), 'utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+async function writeFileNoFollow(filePath, content, { append = false, mode = 0o600 } = {}) {
+  const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT
+    | (append ? fs.constants.O_APPEND : fs.constants.O_TRUNC)
+    | (fs.constants.O_NOFOLLOW || 0);
+  const handle = await fs.promises.open(filePath, flags, mode);
+  try {
+    if (Buffer.isBuffer(content)) await handle.writeFile(content);
+    else await handle.writeFile(String(content), 'utf8');
+  } finally {
+    await handle.close();
+  }
+}
+
+// User-private 0o700 runtime directory for Unix domain sockets and FIFOs so
+// other local users on shared hosts cannot snoop terminal output or hijack IPC.
+let _privateRuntimeDir = null;
+function privateRuntimeDir() {
+  if (process.platform === 'win32') return os.tmpdir();
+  if (_privateRuntimeDir) {
+    try {
+      const st = fs.lstatSync(_privateRuntimeDir);
+      if (st.isDirectory() && !st.isSymbolicLink() && (!process.getuid || st.uid === process.getuid())) {
+        return _privateRuntimeDir;
+      }
+    } catch { /* recreate */ }
+    _privateRuntimeDir = null;
+  }
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  const candidates = [];
+  if (process.env.XDG_RUNTIME_DIR) {
+    try {
+      const st = fs.lstatSync(process.env.XDG_RUNTIME_DIR);
+      if (st.isDirectory() && !st.isSymbolicLink() && (uid == null || st.uid === uid)) {
+        candidates.push(path.join(process.env.XDG_RUNTIME_DIR, 'agentmux'));
+      }
+    } catch { /* ignore unusable XDG_RUNTIME_DIR */ }
+  }
+  candidates.push(path.join(os.tmpdir(), uid != null ? `agentmux-${uid}` : `agentmux-${process.pid}`));
+  for (const dir of candidates) {
+    try {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const st = fs.lstatSync(dir);
+      if (!st.isDirectory() || st.isSymbolicLink()) continue;
+      if (uid != null && st.uid !== uid) continue;
+      if ((st.mode & 0o077) !== 0) fs.chmodSync(dir, 0o700);
+      _privateRuntimeDir = dir;
+      return dir;
+    } catch { /* try next candidate */ }
+  }
+  _privateRuntimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-'));
+  try { fs.chmodSync(_privateRuntimeDir, 0o700); } catch { /* best effort */ }
+  return _privateRuntimeDir;
+}
+
+// Strip bracketed-paste delimiter escapes so pasted IPC text cannot prematurely
+// terminate paste mode and inject raw keystrokes/Enter.
+function sanitizePasteText(value) {
+  return String(value || '').replace(/\x1b\[20[01]~/g, '');
+}
+
 module.exports = {
   runFile, decodeEscapes, escapeRegExp, safeRegExp, normalizedPath, shellQuote, tmuxSessionTarget,
-  tmuxPaneTarget, stripAnsi, delay, fmtTokens, fmtDurationShort, expandHome,
+  tmuxPaneTarget, stripAnsi, delay, fmtTokens, fmtDurationShort, expandHome, escapeTmuxFormat,
+  hasSymlinkSegment, writeFileNoFollowSync, writeFileNoFollow, privateRuntimeDir, sanitizePasteText,
 };

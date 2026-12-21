@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { cfg, workspaceFolder } = require('../config');
 const {
-  runFile, shellQuote, tmuxSessionTarget, tmuxPaneTarget, delay, fmtDurationShort,
+  runFile, shellQuote, tmuxSessionTarget, tmuxPaneTarget, delay, fmtDurationShort, escapeTmuxFormat,
 } = require('../util');
 const { tmux } = require('../tmux');
 const { codexArgsHaveDeveloperOverride } = require('../agent-args');
@@ -249,7 +249,7 @@ module.exports = {
       await tmux(['set-option', '-t', name, 'status-interval', '5']);
       await tmux(['set-option', '-t', name, 'status-right-length', '60']);
       await tmux(['set-option', '-t', name, 'status-right',
-        ` AgentMux · ${this.instanceLabel(agent)}#{?@agentmux_state, · #{@agentmux_state},}#{?@agentmux_tool, · #{@agentmux_tool},} `]);
+        ` AgentMux · ${escapeTmuxFormat(this.instanceLabel(agent))}#{?@agentmux_state, · #{@agentmux_state},}#{?@agentmux_tool, · #{@agentmux_tool},} `]);
     }
     const cleanup = `tmux set-option -p -t ${shellQuote(tmuxPaneTarget(name))} @claude_tmux_running 0`;
     // AGENTMUX=1 marks this pane as ours. Integrations that live in a tool's

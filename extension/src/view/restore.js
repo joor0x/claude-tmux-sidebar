@@ -12,8 +12,10 @@ const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
 const { cfg, workspaceFolder } = require('../config');
+const { hasSymlinkSegment } = require('../util');
 const { tmux } = require('../tmux');
 const { AGENTS } = require('../agents');
+const { isInsideWorkspace } = require('../sessions');
 const { launchArgs } = require('../launch');
 const {
   MANIFEST_KEY, MANIFEST_VERSION, restoreMode, currentBoot, sameBoot, normalizeManifest, syncEntries,
@@ -142,7 +144,11 @@ module.exports = {
       live,
       knownType: (type) => Boolean(AGENTS[type] && !AGENTS[type].attachSession),
       dirExists: (sub) => {
-        try { return fs.statSync(path.join(root, sub)).isDirectory(); } catch { return false; }
+        try {
+          const full = path.join(root, sub);
+          if (hasSymlinkSegment(full, root) || !isInsideWorkspace(full, root)) return false;
+          return fs.statSync(full).isDirectory();
+        } catch { return false; }
       },
     });
   },

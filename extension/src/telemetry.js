@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { cfg, workspaceFolder } = require('./config');
-const { normalizedPath } = require('./util');
+const { normalizedPath, hasSymlinkSegment, writeFileNoFollowSync, writeFileNoFollow } = require('./util');
 const { getProjectDir, readFirstJsonLine } = require('./history');
 
 // ---- transcript telemetry ------------------------------------------------------
@@ -251,35 +251,43 @@ class EventLog {
   }
 
   ensureDir() {
+    const cwd = workspaceFolder();
     const dir = this.dir();
-    if (!dir) return null;
+    if (!cwd || !dir || hasSymlinkSegment(dir, cwd)) return null;
     fs.mkdirSync(dir, { recursive: true });
+    if (hasSymlinkSegment(dir, cwd)) return null;
     const ignore = path.join(dir, '.gitignore');
-    if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n');
+    if (!fs.existsSync(ignore) && !hasSymlinkSegment(ignore, cwd)) {
+      writeFileNoFollowSync(ignore, '*\n', { mode: 0o644 });
+    }
     return dir;
   }
 
   append(event) {
     if (cfg().get('eventLog') === false) return;
+    const cwd = workspaceFolder();
     const file = this.file();
-    if (!file) return;
+    if (!cwd || !file) return;
     this._queue = this._queue.then(async () => {
-      this.ensureDir();
-      await fs.promises.appendFile(file, JSON.stringify({ ts: Date.now(), ...event }) + '\n');
-      if (++this._appends % 50 === 0) await this.prune(file);
+      if (!this.ensureDir()) return;
+      if (hasSymlinkSegment(file, cwd)) return;
+      await writeFileNoFollow(file, JSON.stringify({ ts: Date.now(), ...event }) + '\n', { append: true, mode: 0o600 });
+      if (++this._appends % 50 === 0) await this.prune(file, cwd);
     }).catch(() => {});
   }
 
-  async prune(file) {
-    const stat = await fs.promises.stat(file);
-    if (stat.size < 512 * 1024) return;
+  async prune(file, cwd = workspaceFolder()) {
+    if (!cwd || hasSymlinkSegment(file, cwd)) return;
+    const stat = await fs.promises.lstat(file);
+    if (stat.isSymbolicLink() || stat.size < 512 * 1024) return;
     const lines = (await fs.promises.readFile(file, 'utf8')).split('\n').filter(Boolean);
-    if (lines.length > 200) await fs.promises.writeFile(file, lines.slice(-200).join('\n') + '\n');
+    if (lines.length > 200) await writeFileNoFollow(file, lines.slice(-200).join('\n') + '\n', { mode: 0o600 });
   }
 
   async tail(limit = 100) {
+    const cwd = workspaceFolder();
     const file = this.file();
-    if (!file) return [];
+    if (!cwd || !file || hasSymlinkSegment(file, cwd)) return [];
     try {
       await this._queue;
       const raw = await fs.promises.readFile(file, 'utf8');
@@ -295,9 +303,10 @@ class EventLog {
   }
 
   async clear() {
+    const cwd = workspaceFolder();
     const file = this.file();
-    if (!file) return;
-    try { await fs.promises.writeFile(file, ''); } catch { /* nothing to clear */ }
+    if (!cwd || !file || hasSymlinkSegment(file, cwd)) return;
+    try { await writeFileNoFollow(file, '', { mode: 0o600 }); } catch { /* nothing to clear */ }
   }
 }
 
