@@ -3,8 +3,21 @@ const fs = require('fs');
 const path = require('path');
 const net = require('net');
 
+function isOwnedSocket(sockPath) {
+  if (!sockPath) return false;
+  if (process.platform === 'win32') return sockPath.startsWith('\\\\.\\pipe\\');
+  try {
+    const st = fs.lstatSync(sockPath);
+    if (!st.isSocket()) return false;
+    if (typeof process.getuid === 'function' && st.uid !== process.getuid()) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function findSocketPath() {
-  if (process.env.AGENTMUX_SOCK && fs.existsSync(process.env.AGENTMUX_SOCK)) {
+  if (process.env.AGENTMUX_SOCK && isOwnedSocket(process.env.AGENTMUX_SOCK)) {
     return process.env.AGENTMUX_SOCK;
   }
   let dir = process.cwd();
@@ -12,21 +25,32 @@ function findSocketPath() {
     const p = path.join(dir, '.claude', 'agentmux', 'agentmux.sock');
     if (fs.existsSync(p)) {
       try {
-        const target = fs.readFileSync(p, 'utf8').trim();
-        if (target && fs.existsSync(target)) return target;
+        if (!fs.lstatSync(p).isSymbolicLink()) {
+          const target = fs.readFileSync(p, 'utf8').trim();
+          if (target && isOwnedSocket(target)) return target;
+        }
       } catch {}
     }
     dir = path.dirname(dir);
   }
   const os = require('os');
-  const tmp = os.tmpdir();
-  try {
-    const files = fs.readdirSync(tmp).filter((f) => f.startsWith('agentmux-') && f.endsWith('.sock'));
-    if (files.length) {
-      files.sort((a, b) => fs.statSync(path.join(tmp, b)).mtimeMs - fs.statSync(path.join(tmp, a)).mtimeMs);
-      return path.join(tmp, files[0]);
-    }
-  } catch {}
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  const searchDirs = [];
+  if (process.env.XDG_RUNTIME_DIR) searchDirs.push(path.join(process.env.XDG_RUNTIME_DIR, 'agentmux'));
+  if (uid != null) searchDirs.push(path.join(os.tmpdir(), `agentmux-${uid}`));
+  searchDirs.push(os.tmpdir());
+  for (const base of searchDirs) {
+    try {
+      const files = fs.readdirSync(base)
+        .filter((f) => f.startsWith('agentmux-') && f.endsWith('.sock'))
+        .map((f) => path.join(base, f))
+        .filter(isOwnedSocket);
+      if (files.length) {
+        files.sort((a, b) => fs.lstatSync(b).mtimeMs - fs.lstatSync(a).mtimeMs);
+        return files[0];
+      }
+    } catch {}
+  }
   return null;
 }
 

@@ -1,11 +1,11 @@
 // Talking to tmux: the control-mode client, the pipe-pane tap, and the exec fallbacks.
 
 const { execFile, spawn } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const { cfg } = require('./config');
-const { runFile, shellQuote, tmuxPaneTarget } = require('./util');
+const { runFile, shellQuote, tmuxPaneTarget, privateRuntimeDir } = require('./util');
 
 // ---- tmux transport ----------------------------------------------------------
 //
@@ -346,14 +346,14 @@ class PipeTap {
     if (this.agent === agent && this.session === sessionName && this.stream) return true;
     if (Date.now() - this._failedAt < 30000) return false;
     await this.disarm();
-    const fifo = path.join(os.tmpdir(), `agentmux-${process.pid}-${agent}.fifo`);
+    const fifo = path.join(privateRuntimeDir(), `agentmux-${process.pid}-${agent}-${crypto.randomBytes(4).toString('hex')}.fifo`);
     const abort = () => {
       this._failedAt = Date.now();
       try { fs.unlinkSync(fifo); } catch { /* not created */ }
       return false;
     };
     try { fs.unlinkSync(fifo); } catch { /* not there */ }
-    const made = await runFile('mkfifo', [fifo]);
+    const made = await runFile('mkfifo', ['-m', '600', fifo]);
     if (!made.ok) return abort();
     // Respect a user's own pipe-pane: only (re)claim panes we marked ourselves.
     const piped = await tmux(['display-message', '-p', '-t', tmuxPaneTarget(sessionName), '#{pane_pipe}\t#{@agentmux_pipe}']);

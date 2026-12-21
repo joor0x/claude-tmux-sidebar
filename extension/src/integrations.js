@@ -67,6 +67,7 @@ exit 0
 const STATUSLINE_SCRIPT = `#!/bin/sh
 # AgentMux: stash Claude Code's status line payload for the usage-limit bars.
 # Generated file - do not edit. Prints nothing on purpose.
+umask 077
 cat > "$(dirname "$0")/claude-statusline.json" 2>/dev/null || true
 printf ''
 `;
@@ -420,13 +421,13 @@ function ensureStateHookAssets() {
   const paths = stateHookPaths();
   if (!paths) return null;
   try {
-    fs.mkdirSync(stateHookDir, { recursive: true });
+    fs.mkdirSync(stateHookDir, { recursive: true, mode: 0o700 });
     const current = fs.existsSync(paths.script) ? fs.readFileSync(paths.script, 'utf8') : '';
-    if (current !== STATE_HOOK_SCRIPT) fs.writeFileSync(paths.script, STATE_HOOK_SCRIPT, { mode: 0o755 });
+    if (current !== STATE_HOOK_SCRIPT) fs.writeFileSync(paths.script, STATE_HOOK_SCRIPT, { mode: 0o700 });
     const wantStatusline = cfg().get('usageLimits') !== false && !userHasClaudeStatusline();
     if (wantStatusline) {
       const existing = fs.existsSync(paths.statusline) ? fs.readFileSync(paths.statusline, 'utf8') : '';
-      if (existing !== STATUSLINE_SCRIPT) fs.writeFileSync(paths.statusline, STATUSLINE_SCRIPT, { mode: 0o755 });
+      if (existing !== STATUSLINE_SCRIPT) fs.writeFileSync(paths.statusline, STATUSLINE_SCRIPT, { mode: 0o700 });
     } else if (fs.existsSync(paths.statusline)) {
       // Bars off or a user's own status line: the sink is unreferenced, so the
       // file should not linger as an unexplained leftover either.
@@ -445,7 +446,7 @@ function ensureStateHookAssets() {
       ...(wantStatusline ? { statusLine: { type: 'command', command: shellQuote(paths.statusline) } } : {}),
     }, null, 2);
     const existing = fs.existsSync(paths.settings) ? fs.readFileSync(paths.settings, 'utf8') : '';
-    if (existing !== settings) fs.writeFileSync(paths.settings, settings);
+    if (existing !== settings) fs.writeFileSync(paths.settings, settings, { mode: 0o600 });
     return paths;
   } catch {
     return null;

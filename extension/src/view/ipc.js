@@ -7,11 +7,12 @@
 const vscode = require('vscode');
 const crypto = require('crypto');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const net = require('net');
 const { cfg, workspaceFolder } = require('../config');
-const { tmuxPaneTarget, stripAnsi, delay } = require('../util');
+const {
+  tmuxPaneTarget, stripAnsi, delay, hasSymlinkSegment, writeFileNoFollowSync, privateRuntimeDir, sanitizePasteText,
+} = require('../util');
 const { TMUX_PROBE_TIMEOUT_MS, tmux, tmuxInput } = require('../tmux');
 const { agentTypeOf } = require('../agents');
 const { SHELL_COMMANDS, OTHER_AGENT_STATES, crossMessageHeader, ipcWaitTargets } = require('../sessions');
@@ -19,6 +20,7 @@ const { SHELL_COMMANDS, OTHER_AGENT_STATES, crossMessageHeader, ipcWaitTargets }
 // Longest single IPC request line accepted on the local socket (a prompt is
 // capped at 30k chars downstream anyway).
 const IPC_MAX_LINE_BYTES = 1024 * 1024;
+const IPC_PASTE_MAX_BYTES = 100 * 1024;
 
 // Cross-workspace messaging. The header tells the receiving agent who is
 // talking (another agent, not its user) and how to answer; the limiter is the
@@ -34,7 +36,7 @@ module.exports = {
     if (this._ipcServer) return;
     const sockPath = process.platform === 'win32'
       ? `\\\\.\\pipe\\agentmux-${process.pid}`
-      : path.join(os.tmpdir(), `agentmux-${process.pid}.sock`);
+      : path.join(privateRuntimeDir(), `agentmux-${process.pid}.sock`);
 
     try {
       if (process.platform !== 'win32' && fs.existsSync(sockPath)) {
@@ -72,6 +74,9 @@ module.exports = {
 
     server.listen(sockPath, () => {
       server.unref();
+      if (process.platform !== 'win32') {
+        try { fs.chmodSync(sockPath, 0o600); } catch { /* best effort */ }
+      }
       this._ipcSocketPath = sockPath;
       this.writeWorkspaceSocketPointer(sockPath);
     });
@@ -84,8 +89,16 @@ module.exports = {
       const folder = workspaceFolder();
       if (!folder) return;
       const agentmuxDir = path.join(folder, '.claude', 'agentmux');
+      if (hasSymlinkSegment(agentmuxDir, folder)) return;
       fs.mkdirSync(agentmuxDir, { recursive: true });
-      fs.writeFileSync(path.join(agentmuxDir, 'agentmux.sock'), sockPath, 'utf8');
+      if (hasSymlinkSegment(agentmuxDir, folder)) return;
+      const ignore = path.join(agentmuxDir, '.gitignore');
+      if (!fs.existsSync(ignore) && !hasSymlinkSegment(ignore, folder)) {
+        writeFileNoFollowSync(ignore, '*\n', { mode: 0o644 });
+      }
+      const pointer = path.join(agentmuxDir, 'agentmux.sock');
+      if (hasSymlinkSegment(pointer, folder)) return;
+      writeFileNoFollowSync(pointer, sockPath, { mode: 0o600 });
     } catch { /* best effort */ }
   },
 
@@ -104,13 +117,17 @@ module.exports = {
       const folder = workspaceFolder();
       if (folder) {
         const p = path.join(folder, '.claude', 'agentmux', 'agentmux.sock');
-        if (fs.existsSync(p)) fs.unlinkSync(p);
+        if (!hasSymlinkSegment(p, folder) && fs.existsSync(p)) fs.unlinkSync(p);
       }
     } catch { /* best effort */ }
   },
 
   async handleIpcRequest(req, socket) {
     const action = req && req.action;
+    if (req && req.fromPane !== undefined && req.fromPane !== '' && !/^%\d+$/.test(String(req.fromPane))) {
+      socket.write(JSON.stringify({ ok: false, error: 'invalid_from_pane' }) + '\n');
+      return;
+    }
     // A target that is not one of this workspace's agents may name an agent in
     // another workspace: by tmux session name, or as project/agent.
     if (['status', 'read', 'prompt'].includes(action) && req.agent && !this.agentState[req.agent]?.present) {
@@ -202,7 +219,7 @@ module.exports = {
           socket.write(JSON.stringify({ ok: false, error: 'agent_not_found', agent }) + '\n');
           return;
         }
-        if (state.status === 'needs-input' && req.protectDialog !== false) {
+        if (state.status === 'needs-input') {
           socket.write(JSON.stringify({
             ok: false,
             error: 'agent_blocked',
@@ -210,9 +227,13 @@ module.exports = {
           }) + '\n');
           return;
         }
-        const text = String(req.text || '');
+        const text = sanitizePasteText(req.text || '');
         if (!text.trim()) {
           socket.write(JSON.stringify({ ok: false, error: 'empty_prompt' }) + '\n');
+          return;
+        }
+        if (text.includes('\0') || Buffer.byteLength(text, 'utf8') > IPC_PASTE_MAX_BYTES) {
+          socket.write(JSON.stringify({ ok: false, error: 'request_too_large' }) + '\n');
           return;
         }
         // The listener is registered BEFORE the input goes out: a fast agent
@@ -265,7 +286,8 @@ module.exports = {
           }, timeoutMs);
         }
 
-        const delivered = await this.queueInput(agent, text + (req.raw ? '' : '\r'), true, false);
+        const payload = req.raw ? text.replace(/\r/g, '\n') : text;
+        const delivered = await this.queueInput(agent, payload + (req.raw ? '' : '\r'), true, false, !!req.raw);
         if (delivered === false) {
           cleanup();
           socket.write(JSON.stringify({ ok: false, error: 'not_delivered', agent }) + '\n');
@@ -338,7 +360,7 @@ module.exports = {
     if (limited) return limited;
     this.crossRateRecord(pair);
     this.eventLog.append({ type: 'cross', agent, action: 'prompt', from: caller.label });
-    return req.raw ? null : { text: `${crossMessageHeader(caller)}\n${text}` };
+    return { text: `${crossMessageHeader(caller)}\n${sanitizePasteText(text)}` };
   },
 
   async resolveOtherAgent(ref) {
@@ -436,8 +458,11 @@ module.exports = {
     }
 
     // prompt
-    const text = String(req.text || '');
+    const text = sanitizePasteText(req.text || '');
     if (!text.trim()) return reply({ ok: false, error: 'empty_prompt' });
+    if (text.includes('\0') || Buffer.byteLength(text, 'utf8') > IPC_PASTE_MAX_BYTES) {
+      return reply({ ok: false, error: 'request_too_large' });
+    }
     // Typing into a pane that is back at a shell would run the message as a
     // command, and typing into a dialog would answer it. Neither is ever sent.
     const refusal = (status) => status === 'exited' || status === 'gone'
@@ -458,7 +483,8 @@ module.exports = {
 
     const pane = tmuxPaneTarget(agent);
     const bufferName = `claude-tmux-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
-    const loaded = await tmuxInput(['set-buffer', '-b', bufferName, '--', req.raw ? text : `${crossMessageHeader(caller)}\n${text}`]);
+    const body = `${crossMessageHeader(caller)}\n${req.raw ? text.replace(/\r/g, '\n') : text}`;
+    const loaded = await tmuxInput(['set-buffer', '-b', bufferName, '--', body]);
     const pasted = loaded.ok ? await tmuxInput(['paste-buffer', '-dpr', '-b', bufferName, '-t', pane]) : loaded;
     if (!pasted.ok) {
       if (loaded.ok) await tmuxInput(['delete-buffer', '-b', bufferName]);
