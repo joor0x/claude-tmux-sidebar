@@ -68,6 +68,7 @@ async function busRequest(config, method, route, { query, body } = {}) {
   const init = {
     method,
     headers: { Authorization: `Bearer ${config.token}`, Accept: 'application/json' },
+    redirect: 'error',
   };
   if (body !== undefined) {
     init.headers['Content-Type'] = 'application/json';
@@ -118,7 +119,7 @@ function busOneLine(text) {
 // shape: ids and names to their alphabets, the summary to one quoted line.
 function busInjectionText(message) {
   const summary = busOneLine(message.summary).replace(/"/g, "'");
-  const id = busOneLine(message.id);
+  const id = String(message.id || '').replace(/[^\w-]/g, '');
   const name = (value) => (BUS_NAME_RE.test(value || '') ? value : '');
   const target = name(message.target);
   // The skill claims with the agent's own name, which cannot take a message
@@ -227,7 +228,9 @@ async function busProcessReplies(provider, messages, mode = busReplyMode()) {
     if (!agent) continue;
     const label = provider.instanceLabel(agent);
     const state = provider.agentState?.[agent];
-    if (mode === 'auto') {
+    const verifiedReply = sent.some((item) => item.id === message.reply_to);
+    const effectiveMode = mode === 'auto' && !verifiedReply ? 'notify' : mode;
+    if (effectiveMode === 'auto') {
       // Only at a prompt: never typed over a dialog or into the middle of a turn.
       // A busy or stopped session is simply tried again on the next poll.
       if (state?.present && ['idle', 'done'].includes(state.status)) {

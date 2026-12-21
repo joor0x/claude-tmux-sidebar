@@ -17,10 +17,13 @@ module.exports = {
     // Match the official terminal's font so Nerd Font / Powerline glyphs render.
     const termCfg = vscode.workspace.getConfiguration('terminal.integrated');
     const fallback = 'ui-monospace, "SF Mono", Menlo, Monaco, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace';
-    let fontFamily = (cfg().get('fontFamily') || '').trim() || (termCfg.get('fontFamily') || '').trim() || fallback;
+    const rawFont = (cfg().get('fontFamily') || '').trim() || (termCfg.get('fontFamily') || '').trim() || fallback;
+    let fontFamily = /^[A-Za-z0-9\s,"'._-]+$/.test(rawFont) ? rawFont : fallback;
     if (!/monospace\s*$/.test(fontFamily)) fontFamily += ', monospace';
-    const fontSize = (cfg().get('fontSize') || 0) || termCfg.get('fontSize') || 12;
-    const cursorStyle = cfg().get('cursorStyle') || 'block';
+    const rawFontSize = Number((cfg().get('fontSize') || 0) || termCfg.get('fontSize') || 12);
+    const fontSize = Number.isFinite(rawFontSize) ? Math.max(6, Math.min(48, rawFontSize)) : 12;
+    const rawCursor = cfg().get('cursorStyle');
+    const cursorStyle = ['block', 'bar', 'underline'].includes(rawCursor) ? rawCursor : 'block';
     const flag = (key) => (cfg().get(key) === false ? '0' : '1');
     const palette = cfg().get('ansiPalette') === 'terminal' ? 'terminal' : 'theme';
 

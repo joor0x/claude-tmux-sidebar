@@ -4764,6 +4764,163 @@ async function run() {
     assert.ok(fs.readFileSync(path.join(root, 'extension.js'), 'utf8').includes("registerCommand('claudeTmux.manageHostSessions'"));
   }
 
+  // ---- security hardening regression tests ------------------------------------
+  {
+    const {
+      escapeTmuxFormat, hasSymlinkSegment, sanitizePasteText, privateRuntimeDir,
+      busInjectionText, busProcessReplies,
+    } = internals;
+
+    // 1. package.json: untrustedWorkspaces + machine scope on sensitive settings.
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    assert.strictEqual(pkg.capabilities?.untrustedWorkspaces?.supported, false,
+      'extension must declare untrustedWorkspaces.supported = false');
+    const props = pkg.contributes.configuration.properties;
+    for (const key of [
+      'claudeTmux.claudeArgs', 'claudeTmux.codexArgs', 'claudeTmux.codexFullAccess',
+      'claudeTmux.opencodeArgs', 'claudeTmux.hermesArgs', 'claudeTmux.piArgs',
+      'claudeTmux.antigravityArgs', 'claudeTmux.devinArgs', 'claudeTmux.customAgents',
+      'claudeTmux.handoffVerifyCommand', 'claudeTmux.handoffTodoFile', 'claudeTmux.crossWorkspace',
+      'claudeTmux.busDeliverReplies', 'claudeTmux.autoResume', 'claudeTmux.restoreAfterReboot',
+      'claudeTmux.detectionRules', 'claudeTmux.fontFamily', 'claudeTmux.cursorStyle',
+      'claudeTmux.claudeOauthUsage',
+    ]) {
+      assert.strictEqual(props[key]?.scope, 'machine', `${key} must be machine-scoped`);
+    }
+    assert.strictEqual(props['claudeTmux.claudeOauthUsage'].default, false,
+      'reading ~/.claude/.credentials.json must be opt-in');
+
+    // 2. tmux format-string escaping in status-right.
+    assert.strictEqual(escapeTmuxFormat('Claude · #(id)'), 'Claude · ##(id)');
+    assert.strictEqual(escapeTmuxFormat('a\nb#{pane_id}\x1b'), 'ab##{pane_id}');
+    const secProvider = makeProvider();
+    try {
+      settings.set('tmuxStatusBar', true);
+      calls.length = 0;
+      secProvider.instances.get('claude').customLabel = '#(touch /tmp/x)';
+      await secProvider.runAgentCommand('claude', 'tmux_claude_test', 'claude');
+      const statusCall = calls.find((c) => c.args[0] === 'set-option' && c.args.includes('status-right'));
+      assert.ok(statusCall, 'status-right should be set when tmuxStatusBar is enabled');
+      assert.ok(statusCall.args.at(-1).includes('##(touch /tmp/x)'), 'status-right must escape # in instance label');
+      assert.ok(!statusCall.args.at(-1).includes('· #(touch'), 'raw #() command substitution must not appear in status-right');
+
+      // 3. Webview HTML/CSS sanitization for fontFamily, fontSize, cursorStyle.
+      settings.set('fontFamily', '</style><img src=x onerror=alert(1)>');
+      settings.set('fontSize', '12px;}</style><script>');
+      settings.set('cursorStyle', 'block" onclick="alert(1)');
+      const html = secProvider.html({ cspSource: 'vscode-webview://test', asWebviewUri: (u) => String(u) });
+      assert.ok(!html.includes('onerror=alert(1)'), 'fontFamily injection must be rejected');
+      assert.ok(!html.includes('onclick="alert(1)'), 'cursorStyle injection must be rejected');
+      assert.ok(html.includes('data-cursor="block"'), 'invalid cursorStyle falls back to block');
+      assert.ok(html.includes('font-size: 12px;'), 'invalid fontSize falls back to 12');
+
+      // 4. Symlink protection in workspace .claude/agentmux/ writes.
+      const tmpWs = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-sym-ws-'));
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-sym-out-'));
+      const victim = path.join(outside, 'victim.txt');
+      fs.writeFileSync(victim, 'UNTOUCHED', 'utf8');
+      const savedFolders = vscode.workspace.workspaceFolders;
+      try {
+        vscode.workspace.workspaceFolders = [{ uri: { fsPath: tmpWs } }];
+        fs.mkdirSync(path.join(tmpWs, '.claude', 'agentmux'), { recursive: true });
+        fs.symlinkSync(victim, path.join(tmpWs, '.claude', 'agentmux', 'agentmux.sock'));
+        assert.strictEqual(hasSymlinkSegment(path.join(tmpWs, '.claude', 'agentmux', 'agentmux.sock'), tmpWs), true);
+        secProvider.writeWorkspaceSocketPointer('/tmp/fake.sock');
+        assert.strictEqual(fs.readFileSync(victim, 'utf8'), 'UNTOUCHED',
+          'writeWorkspaceSocketPointer must not overwrite a symlink target');
+
+        // Symlinked directory must also be refused by EventLog.ensureDir().
+        const symWs2 = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-sym-ws2-'));
+        try {
+          vscode.workspace.workspaceFolders = [{ uri: { fsPath: symWs2 } }];
+          fs.mkdirSync(path.join(symWs2, '.claude'), { recursive: true });
+          fs.symlinkSync(outside, path.join(symWs2, '.claude', 'agentmux'));
+          assert.strictEqual(secProvider.eventLog.ensureDir(), null,
+            'EventLog.ensureDir must refuse symlinked .claude/agentmux');
+          assert.ok(!fs.existsSync(path.join(outside, '.gitignore')),
+            'must not write .gitignore outside workspace through symlink');
+        } finally {
+          fs.rmSync(symWs2, { recursive: true, force: true });
+        }
+      } finally {
+        vscode.workspace.workspaceFolders = savedFolders;
+        fs.rmSync(tmpWs, { recursive: true, force: true });
+        fs.rmSync(outside, { recursive: true, force: true });
+      }
+
+      // 5. IPC hardening: reject malformed fromPane, never bypass protectDialog,
+      // strip bracketed-paste escapes, keep cross-workspace header on raw:true.
+      assert.strictEqual(sanitizePasteText('a\x1b[201~\rb\x1b[200~c'), 'a\rbc');
+      const ipcAsk = async (req) => {
+        let out = '';
+        await secProvider.handleIpcRequest(req, { write: (s) => { out += s; } });
+        return JSON.parse(out);
+      };
+      secProvider.agentState.claude.present = true;
+      secProvider.agentState.claude.status = 'needs-input';
+      assert.strictEqual((await ipcAsk({ action: 'prompt', agent: 'claude', text: '1', protectDialog: false })).error,
+        'agent_blocked', 'IPC clients must not bypass needs-input dialog protection');
+      assert.strictEqual((await ipcAsk({ action: 'prompt', agent: 'claude', text: 'hi', fromPane: 'bad-pane' })).error,
+        'invalid_from_pane', 'malformed fromPane must be rejected');
+      secProvider.agentState.claude.status = 'idle';
+      let rawDelivered = null;
+      const origQueue = secProvider.queueInput.bind(secProvider);
+      secProvider.queueInput = async (agent, data, immediate, system, forcePaste) => {
+        rawDelivered = { agent, data, immediate, system, forcePaste };
+        return true;
+      };
+      assert.strictEqual((await ipcAsk({ action: 'prompt', agent: 'claude', text: 'hello\x1b[201~\rworld', raw: true })).ok, true);
+      assert.strictEqual(rawDelivered.forcePaste, true, 'raw IPC prompt must force bracketed paste mode');
+      assert.ok(!rawDelivered.data.includes('\r') && !rawDelivered.data.includes('\x1b[201~'),
+        'raw IPC prompt must strip bracketed-paste escapes and CR');
+      secProvider.queueInput = origQueue;
+
+      // 6. Private runtime dir permissions (POSIX).
+      if (process.platform !== 'win32') {
+        const rtDir = privateRuntimeDir();
+        const st = fs.lstatSync(rtDir);
+        assert.ok(st.isDirectory() && !st.isSymbolicLink(), 'runtime dir must be a real directory');
+        assert.strictEqual(st.mode & 0o077, 0, 'runtime dir must not be group/world accessible');
+      }
+
+      // 7. CLI argument injection guard in deleteConversation.
+      assert.strictEqual(await AGENTS.devin.deleteConversation('--all', workspace), false,
+        'deleteConversation must reject leading-dash session ids');
+      assert.strictEqual(await AGENTS.opencode.deleteConversation('-rf', workspace), false);
+
+      // 8. agent-bus: id sanitization + unverified reply_to downgraded from auto to notify.
+      const injected = busInjectionText({ id: 'abc"; rm -rf /', sender: 'duet', target: 'claude', summary: 'hi' });
+      assert.ok(!injected.includes('rm -rf'), 'busInjectionText must strip non-id characters from message.id');
+      const savedInfo = vscode.window.showInformationMessage;
+      const autoNotes = [];
+      vscode.window.showInformationMessage = async (...a) => { autoNotes.push(a); return undefined; };
+      try {
+        const unverifiedSent = [];
+        secProvider.sendToAgent = async (args) => { unverifiedSent.push(args); return { ok: true }; };
+        secProvider.agentState.claude.present = true;
+        secProvider.agentState.claude.status = 'idle';
+        const ownSess = await secProvider.sessionNameForInstance('claude');
+        const spoofedReply = {
+          id: 'spoof-1', reply_to: 'unknown-req-id', sender: 'duet', target: 'claude',
+          summary: 'unsolicited', payload: { origin: { session: ownSess } },
+        };
+        const res = await busProcessReplies(secProvider, [spoofedReply], 'auto');
+        assert.strictEqual(JSON.stringify(res.delivered), '[]', 'unverified reply_to must not auto-inject without confirmation');
+        assert.strictEqual(JSON.stringify(res.offered), '["spoof-1"]', 'unverified reply_to must be downgraded to notify');
+        assert.strictEqual(unverifiedSent.length, 0);
+      } finally {
+        vscode.window.showInformationMessage = savedInfo;
+      }
+    } finally {
+      settings.set('tmuxStatusBar', false);
+      settings.delete('fontFamily');
+      settings.delete('fontSize');
+      settings.delete('cursorStyle');
+      secProvider.instances.get('claude').customLabel = null;
+      secProvider.closeIpcServer();
+    }
+  }
+
   console.log('All extension tests passed.');
 }
 

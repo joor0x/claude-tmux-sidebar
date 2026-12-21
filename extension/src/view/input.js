@@ -7,12 +7,11 @@
 const vscode = require('vscode');
 const crypto = require('crypto');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const { cfg, workspaceFolder } = require('../config');
-const { tmuxPaneTarget } = require('../util');
+const { tmuxPaneTarget, hasSymlinkSegment, writeFileNoFollow, privateRuntimeDir } = require('../util');
 const { tmuxInput } = require('../tmux');
-const { normalizedWorkspace } = require('../agents');
+const { agentSpec, normalizedWorkspace } = require('../agents');
 const { formatTerminalPath, uriToHostPath } = require('../sessions');
 const { agentSessionInfo } = require('../launch');
 
@@ -97,6 +96,9 @@ module.exports = {
   // (storing a wrong guess is worse than storing nothing).
   recordPromptInput(agent, data) {
     if (cfg().get('promptHistory') === false) return;
+    // Free-mode mirrors can attach to arbitrary shells (sudo/ssh/prompts); do
+    // not persist keystrokes from them into workspaceState.
+    if (agentSpec(agent)?.attachSession) return;
     const state = this.agentState[agent];
     if (data.includes('\x1b') || data.length > 200) {
       state.promptLine = null;
@@ -120,6 +122,8 @@ module.exports = {
   },
 
   commitPrompt(line) {
+    // Honour the shell HISTCONTROL=ignorespace convention for sensitive lines.
+    if (line.startsWith(' ')) return;
     const trimmed = line.trim();
     if (trimmed.length < 3) return;
     const key = 'claudeTmux.promptHistory';
@@ -186,11 +190,15 @@ module.exports = {
     try {
       dir = this.eventLog.ensureDir();
     } catch { dir = null; }
-    if (!dir) dir = os.tmpdir();
+    if (!dir) dir = privateRuntimeDir();
     const fileName = `paste-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`;
     const filePath = path.join(dir, fileName);
     try {
-      await fs.promises.writeFile(filePath, buf);
+      const ws = workspaceFolder();
+      if (ws && dir.startsWith(ws) && hasSymlinkSegment(filePath, ws)) {
+        throw new Error('symlink path refused');
+      }
+      await writeFileNoFollow(filePath, buf, { mode: 0o600 });
     } catch {
       if (this.view) this.view.webview.postMessage({ type: 'inputError', agent, reason: 'image-write' });
       return { ok: false, reason: 'image-write' };

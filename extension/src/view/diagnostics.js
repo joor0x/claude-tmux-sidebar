@@ -137,9 +137,12 @@ module.exports = {
       // session has no CLI to look for, and a custom command that is not a
       // plain program name is not built into a shell line at all — both simply
       // count as available.
-      const probeable = (agent) => /^[A-Za-z0-9._/+-]+$/.test(AGENTS[agent].command || '');
+      const probeable = (agent) => {
+        const cmd = AGENTS[agent].command || '';
+        return /^[A-Za-z0-9._/+-]+$/.test(cmd) && !cmd.startsWith('-');
+      };
       const probe = AGENT_IDS
-        .map((agent, i) => (probeable(agent) ? `echo "${i}:$(command -v ${AGENTS[agent].command})"` : ''))
+        .map((agent, i) => (probeable(agent) ? `echo "${i}:$(command -v -- ${AGENTS[agent].command})"` : ''))
         .filter(Boolean)
         .join('; ');
       const [tmuxVersion, tools] = await Promise.all([

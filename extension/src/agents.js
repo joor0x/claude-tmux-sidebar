@@ -43,6 +43,11 @@ const {
 //     occupies, and the mark replaces the label once the tab is too narrow for
 //     one. Vendor colours where the product publishes one, otherwise a hue
 //     picked to stay distinct from the other five.
+function safeCliSessionId(id) {
+  const text = String(id || '');
+  return !!text && !text.startsWith('-') && /^[A-Za-z0-9._:@/-]{1,128}$/.test(text);
+}
+
 const BUILTIN_AGENTS = {
   claude: {
     label: 'Claude',
@@ -115,7 +120,9 @@ const BUILTIN_AGENTS = {
     resumeById: (id, args) => `opencode --session ${shellQuote(id)}${args ? ' ' + args : ''}`,
     resumeLatest: (args) => `opencode --continue${args ? ' ' + args : ''}`,
     launchArgs: opencodeLaunchArgs,
-    deleteConversation: async (id, cwd) => (await runFile('opencode', ['session', 'delete', id], cwd, 15000)).ok,
+    deleteConversation: async (id, cwd) => (
+      safeCliSessionId(id) && (await runFile('opencode', ['session', 'delete', id], cwd, 15000)).ok
+    ),
   },
   // Nous Research Hermes. Sessions live in its own SQLite store, so the resume
   // list comes from the CLI's `sessions list --workspace <dir>` table (parsed
@@ -147,7 +154,9 @@ const BUILTIN_AGENTS = {
     // folder could pull the agent out of the workspace AgentMux manages.
     resumeById: (id, args, cwd) => `hermes --resume ${shellQuote(id)}${cwd ? ` --in ${shellQuote(cwd)}` : ''}${args ? ' ' + args : ''}`,
     resumeLatest: (args, cwd) => `hermes --continue${cwd ? ` --in ${shellQuote(cwd)}` : ''}${args ? ' ' + args : ''}`,
-    deleteConversation: async (id, cwd) => (await runFile('hermes', ['sessions', 'delete', id, '--yes'], cwd, 15000)).ok,
+    deleteConversation: async (id, cwd) => (
+      safeCliSessionId(id) && (await runFile('hermes', ['sessions', 'delete', id, '--yes'], cwd, 15000)).ok
+    ),
   },
   // pi (Earendil). Readable per-directory JSONL transcripts, so it gets a real
   // resume list read from disk. Both resume paths are workspace-anchored by
@@ -226,7 +235,9 @@ const BUILTIN_AGENTS = {
     resumeById: (id, args) => `devin -r ${shellQuote(id)}${args ? ' ' + args : ''}`,
     resumeLatest: (args) => `devin -c${args ? ' ' + args : ''}`,
     launchArgs: devinLaunchArgs,
-    deleteConversation: async (id, cwd) => (await runFile('devin', ['rm', '--force', id], cwd, 15000)).ok,
+    deleteConversation: async (id, cwd) => (
+      safeCliSessionId(id) && (await runFile('devin', ['rm', '--force', id], cwd, 15000)).ok
+    ),
   },
 };
 
