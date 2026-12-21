@@ -1,7 +1,7 @@
 'use strict';
 
 // agent-bus: asynchronous messages between the local agents AgentMux runs in
-// tmux (claude, codex, agy) and cloud agents (duet, dots), through the small
+// tmux (claude, codex, agy) and cloud agents (duet, dots, muse), through the small
 // Worker in ../../worker. This module is deliberately self-contained: it reads
 // ~/.config/agent-bus/config.json, talks HTTPS with the built-in fetch, and
 // touches the rest of AgentMux through exactly one call, provider.sendToAgent.
@@ -24,7 +24,7 @@ const BUS_PAYLOAD_MAX = 8000;     // the Worker's cap on the payload, counted as
 const BUS_BODY_MAX = 7000;        // leaves room for the other fields and JSON escaping
 const BUS_TIMEOUT_MS = 10000;
 const BUS_POLL_MS = 60000;
-const BUS_CLOUD_AGENTS = ['duet', 'dots'];
+const BUS_CLOUD_AGENTS = ['duet', 'dots', 'muse'];
 // Bus name -> AgentMux agent type. Antigravity's CLI, and its bus name, is agy.
 const BUS_LOCAL_AGENTS = { claude: 'claude', codex: 'codex', agy: 'antigravity' };
 const BUS_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/;
@@ -436,7 +436,7 @@ function registerAgentBus(context, provider) {
       sendItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 61);
       sendItem.name = 'AgentMux: Send to Cloud';
       sendItem.text = '$(cloud-upload)';
-      sendItem.tooltip = 'Send to Cloud (agent-bus): message duet or dots';
+      sendItem.tooltip = 'Send to Cloud (agent-bus): message duet, dots or muse';
       sendItem.command = 'agentmux.busSend';
       inboxItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 60);
       inboxItem.name = 'AgentMux: agent-bus inbox';

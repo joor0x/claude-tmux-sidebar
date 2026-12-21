@@ -203,7 +203,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
 
     pull = sub.add_parser("pull", help="read pending messages for an agent")
-    pull.add_argument("--target", required=True, help="whose inbox: claude, codex, agy, duet, dots…")
+    pull.add_argument("--target", required=True, help="whose inbox: claude, codex, agy, duet, dots, muse…")
     pull.add_argument("--claim", action="store_true", help="atomically claim what is returned")
     pull.add_argument("--limit", type=int, default=5, choices=range(1, 11), metavar="1..10")
     pull.add_argument("--id", help="only this message id")

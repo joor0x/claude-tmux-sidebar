@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **agent-bus: `muse` as a cloud agent.** Meta Muse joins `duet` and `dots` as a destination of *Send to Cloud* and as a Cloud Handoff target (`muse (cloud)`).
+
 ## 0.18.0
 
 Cloud agent messaging and handoff over agent-bus, session restore after a host restart, subfolder agents, host-wide tmux session management, Arbiter participant and timeout controls, project initialization, keyboard shortcuts picker, and fullscreen TUI scrolling.

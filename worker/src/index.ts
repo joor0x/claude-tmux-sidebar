@@ -1,5 +1,5 @@
 // agent-bus: a tiny asynchronous message bus between local agents (claude,
-// codex, agy), cloud agents (duet, dots) and a human.
+// codex, agy), cloud agents (duet, dots, muse) and a human.
 //
 //   GET  /health                      no auth
 //   POST /outbox                      create a pending message
@@ -346,7 +346,7 @@ async function bodyObject(request: Request): Promise<Record<string, unknown>> {
 // ---- MCP (Streamable HTTP, JSON responses, stateless) -------------------------
 
 const MCP_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-const agentProp = (what: string) => ({ type: 'string', description: `${what} (for example claude, codex, agy, duet, dots).` });
+const agentProp = (what: string) => ({ type: 'string', description: `${what} (for example claude, codex, agy, duet, dots, muse).` });
 
 const TOOLS = [
   {

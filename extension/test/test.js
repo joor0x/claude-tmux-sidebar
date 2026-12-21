@@ -3900,7 +3900,7 @@ async function run() {
       calls.length = 0;
       picks.length = 0;
       const out = await busSendCommand();
-      busSame(picks[0], ['duet', 'dots'], 'the cloud agents are the only destinations');
+      busSame(picks[0], ['duet', 'dots', 'muse'], 'the cloud agents are the only destinations');
       busSame(out, { ok: true, id: 'new1', target: 'dots' });
       const posted = JSON.parse(calls[0].init.body);
       assert.strictEqual(posted.target, 'dots');
@@ -3998,13 +3998,13 @@ async function run() {
       }
 
       // ---- Cloud Handoff ----------------------------------------------------------
-      // duet and dots are handoff peers once the bus is configured. The source
+      // duet, dots and muse are handoff peers once the bus is configured. The source
       // still authors the briefing and the user still reviews it; Send posts one
       // bus message instead of typing into a pane, and nothing changes hands.
       const cloudProvider = makeProvider();
       cloudProvider.agentState.claude.present = true;
       cloudProvider.agentState.claude.status = 'idle';
-      busSame(cloudProvider.handoffCandidates('claude').slice(-2), ['cloud:duet', 'cloud:dots']);
+      busSame(cloudProvider.handoffCandidates('claude').slice(-3), ['cloud:duet', 'cloud:dots', 'cloud:muse']);
       assert.strictEqual(cloudProvider.handoffPeerLabel('cloud:duet'), 'duet (cloud)');
       assert.strictEqual(cloudProvider.handoffPeerLabel('cloud:nobody'), 'cloud:nobody', 'only the known cloud agents are peers');
       cloudProvider.prepareHandoff('claude');

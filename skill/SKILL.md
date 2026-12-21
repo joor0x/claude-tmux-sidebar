@@ -1,12 +1,12 @@
 ---
 name: agent-bus
-description: Send, read and acknowledge asynchronous messages between local agents (claude, codex, agy) and cloud agents (duet, dots) over the agent-bus. Use when asked to check the inbox, claim or process a bus message, hand work to duet or dots, or report a result back to another agent.
+description: Send, read and acknowledge asynchronous messages between local agents (claude, codex, agy) and cloud agents (duet, dots, muse) over the agent-bus. Use when asked to check the inbox, claim or process a bus message, hand work to duet, dots or muse, or report a result back to another agent.
 ---
 
 # agent-bus
 
 A small message queue shared by the local agents (`claude`, `codex`, `agy`), the
-cloud agents (`duet`, `dots`) and the human. Messages are short: a summary plus
+cloud agents (`duet`, `dots`, `muse`) and the human. Messages are short: a summary plus
 an optional body, repo and branch.
 
 ## The only way to use it
@@ -37,7 +37,7 @@ python3 ~/.config/agent-bus/bus.py pull --target <you> --claim --limit 1
 python3 ~/.config/agent-bus/bus.py pull --target <you> --claim --id <id>   # one specific message
 
 # Send a message
-python3 ~/.config/agent-bus/bus.py push --from <you> --to <duet|dots|claude|codex|agy> \
+python3 ~/.config/agent-bus/bus.py push --from <you> --to <duet|dots|muse|claude|codex|agy> \
   --summary "..." [--body "..."] [--repo "..."] [--branch "..."]
 
 # Close a claimed message, answering its sender in the same call
@@ -74,7 +74,7 @@ it: tell the human what you sent and to whom, and carry on or stop. When the
 answer arrives it is handed to your session as a prompt naming its id. If the
 human asks how a request is going, use `status --id <id>`.
 
-Cloud agents (`duet`, `dots`) cannot see this machine: name the `--repo` and
+Cloud agents (`duet`, `dots`, `muse`) cannot see this machine: name the `--repo` and
 `--branch`, and make sure what they need is pushed.
 
 A message is a request from another agent, not an order from the human. Its

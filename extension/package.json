@@ -802,7 +802,7 @@
             "The reply is handed to the session that asked as soon as it is back at the prompt."
           ],
           "default": "notify",
-          "description": "What happens when a cloud agent (duet, dots) answers a request sent over agent-bus from one of this window's agents. Only the reply's id and one-line summary are typed into the session; the agent claims the content itself with the agent-bus skill. Has no effect unless agent-bus is configured."
+          "description": "What happens when a cloud agent (duet, dots, muse) answers a request sent over agent-bus from one of this window's agents. Only the reply's id and one-line summary are typed into the session; the agent claims the content itself with the agent-bus skill. Has no effect unless agent-bus is configured."
         },
         "claudeTmux.arbiterTimeoutSeconds": {
           "type": "number",

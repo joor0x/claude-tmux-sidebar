@@ -10,15 +10,15 @@
 ## agent-bus
 
 A small asynchronous message queue so that you, your local agents (`claude`,
-`codex`, `agy`) and cloud agents (`duet`, `dots`) can leave each other short
+`codex`, `agy`) and cloud agents (`duet`, `dots`, `muse`) can leave each other short
 messages: a summary (max 300 characters) plus an optional JSON payload (max
 8000 characters). A message is `pending` → `claimed` → `done` or `failed`.
 
 ```
  you / AgentMux ─┐                              ┌─ duet (remote MCP: POST /mcp)
  claude ─ bus.py ┼─ HTTPS ─▶ Worker ─▶ D1 ◀─────┤
- codex  ─ bus.py ┤          (Bearer token)      └─ dots (REST or MCP)
- agy    ─ bus.py ┘
+ codex  ─ bus.py ┤          (Bearer token)      ├─ dots (REST or MCP)
+ agy    ─ bus.py ┘                              └─ muse (custom connector)
 ```
 
 ### 1. Deploy the Worker
@@ -67,6 +67,9 @@ remote MCP server (Streamable HTTP). Clients that can set headers should send
 `Authorization: Bearer <AGENT_BUS_TOKEN>` instead and leave the token out of the
 URL. Tools: `bus_read_inbox`, `bus_post_message`, `bus_ack_message`,
 `bus_get_message`.
+
+Meta Muse has no setting for adding an MCP server: ask it to create a custom
+connector for that URL, and to keep the token in its credential store.
 
 Then give the agent the standing instruction in
 [`skill/CLOUD_AGENTS.md`](skill/CLOUD_AGENTS.md): it tells it how to claim,

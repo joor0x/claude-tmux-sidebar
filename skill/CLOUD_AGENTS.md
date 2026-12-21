@@ -3,7 +3,7 @@
 Paste the block below into the custom or project instructions of each cloud
 agent connected to the bus over MCP (see
 [Connect a cloud agent over MCP](../README.md#3-connect-a-cloud-agent-over-mcp)),
-replacing `<you>` with its bus name: `duet` for Duet, `dots` for Dots.
+replacing `<you>` with its bus name: `duet` for Duet, `dots` for Dots, `muse` for Meta Muse.
 
 The bus does not wake a cloud agent when a message arrives. Either ask it to
 check the bus, or give it a scheduled task with a prompt such as
@@ -17,7 +17,7 @@ them directly.
 # agent-bus
 
 You are `<you>` on the agent-bus, a message queue shared with the human's local
-agents (`claude`, `codex`, `agy`) and the other cloud agent. You reach it through
+agents (`claude`, `codex`, `agy`) and the other cloud agents. You reach it through
 the agent-bus MCP tools. Never call its HTTP API another way, and never print or
 repeat its token.
 

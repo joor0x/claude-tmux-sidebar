@@ -396,9 +396,9 @@ Exposed MCP tools: `list_agents`, `get_agent_status`, `read_agent_output`, `prom
 
 ## Cloud agents (agent-bus)
 
-Optional. [agent-bus](https://github.com/joor0x/claude-tmux-sidebar#agent-bus) is a small message queue (a Cloudflare Worker you deploy yourself) that lets you and your local agents exchange short messages with cloud agents such as `duet` and `dots`. Once `~/.config/agent-bus/config.json` exists (`{"url": "https://…", "token": "…"}`), AgentMux adds:
+Optional. [agent-bus](https://github.com/joor0x/claude-tmux-sidebar#agent-bus) is a small message queue (a Cloudflare Worker you deploy yourself) that lets you and your local agents exchange short messages with cloud agents such as `duet`, `dots` and `muse`. Once `~/.config/agent-bus/config.json` exists (`{"url": "https://…", "token": "…"}`), AgentMux adds:
 
-- **AgentMux: Send to Cloud (agent-bus)…** (`agentmux.busSend`, also the `$(cloud-upload)` status bar button). Pick `duet` or `dots`, then type the message; it is pre-filled with the editor selection. A long or multi-line selection travels as the message body and the box holds the summary (max 300 characters).
+- **AgentMux: Send to Cloud (agent-bus)…** (`agentmux.busSend`, also the `$(cloud-upload)` status bar button). Pick `duet`, `dots` or `muse`, then type the message; it is pre-filled with the editor selection. A long or multi-line selection travels as the message body and the box holds the summary (max 300 characters).
 - **AgentMux: Check agent-bus inbox…** (`agentmux.busCheckInbox`, also the `$(inbox) N` status bar count). Lists the pending messages for `claude`, `codex` and `agy` without claiming them. Pick one, pick a running Claude, Codex or Antigravity session, and AgentMux types a prompt asking that agent to claim and process the message with the `agent-bus` skill. The usual send rules apply: nothing is typed into an agent that is waiting on a dialog, or past the Pair Mode lock.
 
 The count refreshes once a minute while the window is focused, and when the window regains focus. Without the config file there are no status bar items and no network requests.
@@ -411,7 +411,7 @@ The count refreshes once a minute while the window is focused, and when the wind
 | `notify` (default) | A notification shows the reply's summary with a **Hand to <agent>** button. |
 | `auto` | The reply is handed over as soon as the agent is back at the prompt. Never over a dialog, mid-turn or past the Pair Mode lock; it is retried on the next refresh. |
 
-**Cloud Handoff.** With agent-bus configured, `duet (cloud)` and `dots (cloud)` appear as targets in the [Handoff](#pair-mode) dialog. The flow is the same as between local agents: the source agent writes the briefing (told that its reader only sees what is pushed), you review and edit it, and pick *Continue*, *Review only* or *Review & Fix*. **Send handoff** then posts one bus message with the briefing, repository, branch and commit instead of typing into a pane. Differences from a local handoff:
+**Cloud Handoff.** With agent-bus configured, `duet (cloud)`, `dots (cloud)` and `muse (cloud)` appear as targets in the [Handoff](#pair-mode) dialog. The flow is the same as between local agents: the source agent writes the briefing (told that its reader only sees what is pushed), you review and edit it, and pick *Continue*, *Review only* or *Review & Fix*. **Send handoff** then posts one bus message with the briefing, repository, branch and commit instead of typing into a pane. Differences from a local handoff:
 
 - Nothing changes hands: there is no acknowledgement to wait for and the Pair Mode writer stays where it was. The cloud agent's answer comes back to the source session as a reply (above).
 - The review step warns when the branch has unpushed commits, was never pushed, or the tree has uncommitted changes. It does not block: a briefing that stands on its own can still be sent.
