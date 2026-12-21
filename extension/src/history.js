@@ -285,8 +285,10 @@ async function listPiSessions(cwd) {
       if (stat.size <= SESSION_LIST_HEAD_BYTES + SESSION_LIST_TAIL_BYTES) {
         lines = fs.readFileSync(full, 'utf8').split('\n');
       } else {
-        const head = readFileChunk(full, 0, SESSION_LIST_HEAD_BYTES);
-        const tail = readFileChunk(full, stat.size - SESSION_LIST_TAIL_BYTES, SESSION_LIST_TAIL_BYTES);
+        const [head, tail] = await Promise.all([
+          readFileChunk(full, 0, SESSION_LIST_HEAD_BYTES),
+          readFileChunk(full, stat.size - SESSION_LIST_TAIL_BYTES, SESSION_LIST_TAIL_BYTES),
+        ]);
         lines = head.slice(0, head.lastIndexOf('\n')).split('\n')
           .concat(tail.slice(tail.indexOf('\n') + 1).split('\n'));
       }
