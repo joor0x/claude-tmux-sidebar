@@ -2,7 +2,6 @@
 
 const { execFile } = require('child_process');
 const fs = require('fs');
-const https = require('https');
 const os = require('os');
 const path = require('path');
 const { stateHookPaths } = require('./integrations');
@@ -325,6 +324,7 @@ async function resolveAgyPaneTitle(panePid) {
 // usage payload is a few hundred bytes; anything bigger is a redirect or an
 // error page we don't want in the parser.
 function httpsGetJson(urlStr, headers) {
+  const https = require('https');
   return new Promise((resolve) => {
     let settled = false;
     const done = (v) => { if (!settled) { settled = true; resolve(v); } };

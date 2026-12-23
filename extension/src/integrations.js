@@ -280,12 +280,15 @@ function removeSkill(agent) {
 // An extension update moves the install directory, which the installed copy
 // names. Only copies that are already there — and ours — are rewritten.
 function refreshInstalledSkills(root) {
-  const text = agentmuxSkillText(root);
-  if (!text) return;
+  let text;
   for (const agent of Object.keys(SKILL_AGENTS)) {
     const file = skillPath(agent);
     try {
-      if (skillIsOurs(file) && fs.readFileSync(file, 'utf8') !== text) fs.writeFileSync(file, text, 'utf8');
+      const current = fs.readFileSync(file, 'utf8');
+      if (!current.includes(SKILL_MARKER)) continue;
+      text ??= agentmuxSkillText(root);
+      if (!text) return;
+      if (current !== text) fs.writeFileSync(file, text, 'utf8');
     } catch { /* best effort */ }
   }
 }
