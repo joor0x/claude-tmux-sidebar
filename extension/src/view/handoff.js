@@ -95,7 +95,7 @@ module.exports = {
       for (const dir of this.channelDirs()) {
         if (!fs.existsSync(dir)) continue;
         for (const f of fs.readdirSync(dir)) {
-          if (!/^(draft-|handoff-|ack-|answer-|paste-)/.test(f)) continue;
+          if (!/^(draft-|handoff-|ack-|answer-|paste-|conversation-)/.test(f)) continue;
           const full = path.join(dir, f);
           try {
             const st = fs.lstatSync(full);

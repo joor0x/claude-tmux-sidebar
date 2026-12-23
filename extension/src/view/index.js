@@ -657,6 +657,8 @@ class ClaudeTmuxView {
       case 'arbiterPick': return this.arbiterPick(m);
       case 'arbiterCancel': return this.cancelArbiter(m.id);
       case 'deleteSession': return this.deleteConversation(m.agent, m.id);
+      case 'copyConversation': return this.copyConversation(m.agent, { source: m.source });
+      case 'openConversation': return this.openConversationInEditor(m.agent, { source: m.source });
     }
   }
 
@@ -749,6 +751,7 @@ for (const methods of [
   require('./integrations'),
   require('./handoff'),
   require('./arbiter'),
+  require('./conversation'),
   require('./html'),
 ]) {
   for (const [name, value] of Object.entries(methods)) {

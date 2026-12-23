@@ -14,6 +14,9 @@
   const launcherActions = document.getElementById('launcher-actions');
   const tabAdd = document.getElementById('tab-add');
   const launchMenu = document.getElementById('agent-launch-menu');
+  const tabContextMenu = document.getElementById('tab-context-menu');
+  const btnCopyConv = document.getElementById('btn-copy-conv');
+  const btnOpenConv = document.getElementById('btn-open-conv');
   const btnPair = document.getElementById('btn-pair');
   const btnUnlock = document.getElementById('btn-unlock');
   const handoffModal = document.getElementById('handoff-modal');
@@ -1254,6 +1257,60 @@
     e.preventDefault();
     vscode.postMessage({ type: 'renameInstance', agent: tab.dataset.agent });
   });
+  let contextMenuAgent = null;
+  function closeTabContextMenu(focusScreen = false) {
+    if (!tabContextMenu || tabContextMenu.classList.contains('hidden')) return;
+    tabContextMenu.classList.add('hidden');
+    contextMenuAgent = null;
+    if (focusScreen) screen.focus({ preventScroll: true });
+  }
+  function openTabContextMenu(agent, clientX, clientY) {
+    if (!tabContextMenu || !agent) return;
+    setLaunchMenu(false);
+    contextMenuAgent = agent;
+    tabContextMenu.classList.remove('hidden');
+    const rect = tabContextMenu.getBoundingClientRect();
+    const x = Math.max(6, Math.min(clientX, window.innerWidth - rect.width - 6));
+    const y = Math.max(6, Math.min(clientY, window.innerHeight - rect.height - 6));
+    tabContextMenu.style.left = `${x}px`;
+    tabContextMenu.style.top = `${y}px`;
+    tabContextMenu.querySelector('button[data-tab-action]')?.focus();
+  }
+  tabList.addEventListener('contextmenu', (e) => {
+    const tab = e.target.closest('.agent-tab');
+    if (!tab) return;
+    e.preventDefault();
+    openTabContextMenu(tab.dataset.agent, e.clientX, e.clientY);
+  });
+  if (tabContextMenu) {
+    tabContextMenu.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-tab-action]');
+      if (!btn || !contextMenuAgent) return;
+      const agent = contextMenuAgent;
+      const action = btn.dataset.tabAction;
+      closeTabContextMenu();
+      vscode.postMessage({ type: action, agent });
+    });
+    tabContextMenu.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); closeTabContextMenu(true); return; }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const items = [...tabContextMenu.querySelectorAll('button[data-tab-action]')];
+        if (!items.length) return;
+        const idx = items.indexOf(document.activeElement);
+        const next = items[(idx + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length];
+        next?.focus();
+      }
+    });
+  }
+  window.addEventListener('blur', () => closeTabContextMenu());
+  let copyFlashTimer = null;
+  if (btnCopyConv) {
+    btnCopyConv.addEventListener('click', () => vscode.postMessage({ type: 'copyConversation', agent: activeAgent }));
+  }
+  if (btnOpenConv) {
+    btnOpenConv.addEventListener('click', () => vscode.postMessage({ type: 'openConversation', agent: activeAgent }));
+  }
   tabList.addEventListener('keydown', (e) => {
     const tab = e.target.closest('.agent-tab');
     if (!tab || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
@@ -1286,6 +1343,7 @@
   });
   document.addEventListener('click', (e) => {
     if (!launchMenu.contains(e.target) && e.target !== tabAdd) setLaunchMenu(false);
+    if (tabContextMenu && !tabContextMenu.contains(e.target)) closeTabContextMenu();
   });
   launchMenu.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
@@ -1474,7 +1532,10 @@
     tabAdd.classList.toggle('hidden', !hasWorkspace);
     for (const button of launcherActions.querySelectorAll('button')) button.disabled = !hasWorkspace;
     for (const button of launchMenu.querySelectorAll('button')) button.disabled = !hasWorkspace;
-    btnPair.disabled = !agentPresence[activeAgent]?.present || !!handoffPhase;
+    const activePresent = !!agentPresence[activeAgent]?.present;
+    btnPair.disabled = !activePresent || !!handoffPhase;
+    if (btnCopyConv) btnCopyConv.disabled = !activePresent;
+    if (btnOpenConv) btnOpenConv.disabled = !activePresent;
     applyPairLock();
     if (!hasWorkspace) {
       clearScreen();
@@ -1791,6 +1852,11 @@
       handoffCancel.click();
       return;
     }
+    if (e.key === 'Escape' && tabContextMenu && !tabContextMenu.classList.contains('hidden')) {
+      e.preventDefault();
+      closeTabContextMenu(true);
+      return;
+    }
     if (e.key === 'Escape' && !arbiterModal.classList.contains('hidden')) {
       e.preventDefault();
       arbiterCancel.click();
@@ -1826,7 +1892,8 @@
     if (document.activeElement !== screen) {
       const isInput = document.activeElement && ['input', 'textarea', 'select'].includes(document.activeElement.tagName.toLowerCase());
       const isModalOpen = !handoffModal.classList.contains('hidden') || !arbiterModal.classList.contains('hidden')
-        || !overlay.classList.contains('hidden') || !recallEl.classList.contains('hidden') || !timelineEl.classList.contains('hidden');
+        || !overlay.classList.contains('hidden') || !recallEl.classList.contains('hidden') || !timelineEl.classList.contains('hidden')
+        || (tabContextMenu && !tabContextMenu.classList.contains('hidden')) || !launchMenu.classList.contains('hidden');
       if (!isInput && !isModalOpen && !e.metaKey && !e.altKey && !e.isComposing && isTextKey(e.key)) {
         screen.focus({ preventScroll: true });
         if (!isInputLocked()) {
@@ -2023,6 +2090,15 @@
       setHintOverride(m.reason === 'handoff' ? 'handoff in progress' : 'session operation in progress', 1200);
     } else if (m.type === 'imagePasted') {
       if (m.agent === activeAgent) setHintOverride(`attached ${m.name || 'image'}`, 2200);
+    } else if (m.type === 'conversationCopied') {
+      setHintOverride(`copied ${cap(m.agent)} conversation · ${m.lines || 0} lines`, 2400);
+      if (btnCopyConv) {
+        btnCopyConv.classList.add('copied');
+        clearTimeout(copyFlashTimer);
+        copyFlashTimer = setTimeout(() => btnCopyConv.classList.remove('copied'), 1500);
+      }
+    } else if (m.type === 'conversationOpened') {
+      setHintOverride(`opened ${cap(m.agent)} conversation · ${m.lines || 0} lines`, 2400);
     } else if (m.type === 'inputError') {
       if (m.reason === 'workspace') {
         setHintOverride('workspace changed · unsent text discarded', 2500);

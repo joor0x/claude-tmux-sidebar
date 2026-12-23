@@ -70,6 +70,12 @@ function activate(context) {
     vscode.commands.registerCommand('claudeTmux.showKeybindings', () => provider.showKeybindings()),
     vscode.commands.registerCommand('claudeTmux.send', (args) => provider.sendToAgent(args)),
     vscode.commands.registerCommand('claudeTmux.capture', (args) => provider.captureAgent(args)),
+    vscode.commands.registerCommand('claudeTmux.copyConversation', (args) => (
+      provider.copyConversation(typeof args === 'string' ? args : args?.agent, typeof args === 'object' ? args : undefined)
+    )),
+    vscode.commands.registerCommand('claudeTmux.openConversation', (args) => (
+      provider.openConversationInEditor(typeof args === 'string' ? args : args?.agent, typeof args === 'object' ? args : undefined)
+    )),
     vscode.commands.registerCommand('claudeTmux.status', (args) => provider.agentStatus(args)),
     vscode.commands.registerCommand('claudeTmux.waitFor', (args) => provider.waitForAgent(args)),
     vscode.commands.registerCommand('claudeTmux.clearPromptHistory', () => provider.clearPromptHistory()),

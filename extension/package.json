@@ -253,6 +253,18 @@
         "category": "AgentMux"
       },
       {
+        "command": "claudeTmux.copyConversation",
+        "title": "Copy conversation to clipboard",
+        "category": "AgentMux",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "claudeTmux.openConversation",
+        "title": "Open conversation in editor",
+        "category": "AgentMux",
+        "icon": "$(go-to-file)"
+      },
+      {
         "command": "claudeTmux.status",
         "title": "Show agent status",
         "category": "AgentMux"
@@ -324,6 +336,16 @@
           "command": "claudeTmux.kill",
           "when": "view == claudeTmux.view",
           "group": "navigation@3"
+        },
+        {
+          "command": "claudeTmux.copyConversation",
+          "when": "view == claudeTmux.view",
+          "group": "2_conversation@1"
+        },
+        {
+          "command": "claudeTmux.openConversation",
+          "when": "view == claudeTmux.view",
+          "group": "2_conversation@2"
         },
         {
           "command": "claudeTmux.manageHostSessions",
@@ -441,6 +463,12 @@
         },
         {
           "command": "claudeTmux.capture"
+        },
+        {
+          "command": "claudeTmux.copyConversation"
+        },
+        {
+          "command": "claudeTmux.openConversation"
         },
         {
           "command": "claudeTmux.status"

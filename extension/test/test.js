@@ -249,10 +249,13 @@ function lastOfType(type) {
 
 const state = new Map();
 const executedCommands = [];
+const clipboardWrites = [];
+const openedDocuments = [];
 let inputBoxAnswer;
 const vscode = {
   workspace: {
     workspaceFolders: [{ uri: { fsPath: workspace } }],
+    openTextDocument: async (uri) => ({ uri, fsPath: uri?.fsPath || String(uri) }),
     getConfiguration(section) {
       if (section === 'terminal.integrated') return { get: () => undefined };
       return {
@@ -269,6 +272,7 @@ const vscode = {
     showInformationMessage: async (...a) => { infoCalls.push(a); return typeof infoAnswer === 'function' ? infoAnswer(...a) : infoAnswer; },
     showErrorMessage: async () => undefined,
     showInputBox: async () => inputBoxAnswer,
+    showTextDocument: async (doc, opts) => { openedDocuments.push({ doc, opts }); return {}; },
     showQuickPick: async (items, opts) => {
       quickPickItems = await items;
       return typeof quickPickAnswer === 'function' ? quickPickAnswer(quickPickItems, opts) : quickPickAnswer;
@@ -279,10 +283,13 @@ const vscode = {
       dispose: () => {},
     }),
   },
-  env: { clipboard: { writeText: async () => {} } },
+  env: { clipboard: { writeText: async (text) => { clipboardWrites.push(text); } } },
   commands: { executeCommand: async (name) => { executedCommands.push(name); } },
   ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
-  Uri: { joinPath: (...parts) => parts.join('/') },
+  Uri: {
+    joinPath: (...parts) => parts.join('/'),
+    file: (fsPath) => ({ fsPath, scheme: 'file' }),
+  },
 };
 
 // The extension is a set of CommonJS modules (extension.js + src/). They are
@@ -353,6 +360,8 @@ const {
   summarizeOtherAgents, parseHostSessions, HOST_SESSIONS_FORMAT, skillPath, agentmuxSkillText,
   ensureSkill, removeSkill, refreshInstalledSkills, SKILL_MARKER,
   safeRemoteUrl, remoteSlug, cloudRepositoryState, cloudRepositoryLines,
+  invalidateWorkspacePathCache, formatClaudeTranscript, formatCodexTranscript,
+  formatPiTranscript, formatTmuxCapture, conversationFileName,
 } = internals;
 
 function makeProvider() {
@@ -4918,6 +4927,146 @@ async function run() {
       settings.delete('cursorStyle');
       secProvider.instances.get('claude').customLabel = null;
       secProvider.closeIpcServer();
+    }
+  }
+
+  // ---- conversation export (copy to clipboard & open in editor) --------------
+  {
+    // 1. Claude JSONL formatting
+    const claudeJsonl = [
+      JSON.stringify({ type: 'user', isMeta: true, message: { content: 'meta ignored' } }),
+      JSON.stringify({ type: 'user', message: { content: '<system-reminder>hidden</system-reminder>Fix the login bug' } }),
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'secret thought' }] } }),
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'I will inspect auth.js.' }, { type: 'tool_use', name: 'Read', input: { file_path: 'src/auth.js' } }] } }),
+      JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'huge file dump' }] } }),
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Fixed the bug in auth.js.' }] } }),
+      JSON.stringify({ type: 'user', isSidechain: true, message: { content: 'subagent prompt' } }),
+    ].join('\n');
+    const claudeMd = formatClaudeTranscript(claudeJsonl, { label: 'Claude', session: 'tmux_claude_test', exportedAt: new Date('2026-12-23T18:00:00Z') });
+    assert.ok(claudeMd.includes('# Claude — Conversation'));
+    assert.ok(claudeMd.includes('## User\n\nFix the login bug'));
+    assert.ok(claudeMd.includes('I will inspect auth.js.'));
+    assert.ok(claudeMd.includes('> *Tool:* `Read` — `src/auth.js`'));
+    assert.ok(claudeMd.includes('Fixed the bug in auth.js.'));
+    assert.ok(!claudeMd.includes('meta ignored'), 'meta records must be excluded');
+    assert.ok(!claudeMd.includes('secret thought'), 'thinking blocks must be excluded');
+    assert.ok(!claudeMd.includes('huge file dump'), 'raw tool_result blocks must be excluded');
+    assert.ok(!claudeMd.includes('subagent prompt'), 'sidechain records must be excluded');
+    assert.strictEqual((claudeMd.match(/^## Assistant$/gm) || []).length, 1, 'consecutive assistant records merge into one section');
+
+    // 2. Codex JSONL formatting (response_item preferred, injected context stripped, no duplicate event_msg)
+    const codexJsonl = [
+      JSON.stringify({ type: 'session_meta', payload: { id: 'cx-1', cwd: '/repo' } }),
+      JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '# AGENTS.md instructions...' }] } }),
+      JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context>linux</environment_context>' }] } }),
+      JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Add unit tests' }] } }),
+      JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: 'Add unit tests' } }),
+      JSON.stringify({ type: 'response_item', payload: { type: 'function_call', name: 'shell', arguments: JSON.stringify({ command: 'npm test' }) } }),
+      JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'All tests added.' }] } }),
+      JSON.stringify({ type: 'event_msg', payload: { type: 'agent_message', message: 'All tests added.' } }),
+    ].join('\n');
+    const codexMd = formatCodexTranscript(codexJsonl, { label: 'Codex', session: 'codex_test' });
+    assert.ok(codexMd.includes('## User\n\nAdd unit tests'));
+    assert.ok(codexMd.includes('> *Tool:* `shell` — `npm test`'));
+    assert.ok(codexMd.includes('All tests added.'));
+    assert.ok(!codexMd.includes('# AGENTS.md'), 'AGENTS.md injection must be stripped');
+    assert.ok(!codexMd.includes('<environment_context>'), 'environment_context must be stripped');
+    assert.strictEqual((codexMd.match(/Add unit tests/g) || []).length, 1, 'must not duplicate user prompt from event_msg');
+    assert.strictEqual((codexMd.match(/All tests added\./g) || []).length, 1, 'must not duplicate assistant reply from event_msg');
+
+    // 3. Pi JSONL formatting
+    const piJsonl = [
+      JSON.stringify({ type: 'session', id: 'pi-1', cwd: '/repo' }),
+      JSON.stringify({ type: 'message', message: { role: 'user', content: [{ type: 'text', text: 'Explain main.js' }] } }),
+      JSON.stringify({ type: 'message', message: { role: 'assistant', content: [{ type: 'toolCall', name: 'read', arguments: { path: 'main.js' } }, { type: 'text', text: 'main.js drives the webview.' }] } }),
+    ].join('\n');
+    const piMd = formatPiTranscript(piJsonl, { label: 'Pi' });
+    assert.ok(piMd.includes('## User\n\nExplain main.js'));
+    assert.ok(piMd.includes('> *Tool:* `read` — `main.js`'));
+    assert.ok(piMd.includes('main.js drives the webview.'));
+
+    // 4. Tmux scrollback cleanup + safe filename
+    assert.strictEqual(
+      formatTmuxCapture('\n\n\x1b[32mhello\x1b[0m   \r\nworld\t \n\n'),
+      'hello\nworld\n'
+    );
+    assert.strictEqual(
+      conversationFileName('Claude · api/v2', 'md', new Date(2026, 11, 23, 19, 5, 9)),
+      'conversation-claude-api-v2-20261223-190509.md'
+    );
+
+    // 5. Integration: copyConversation + openConversationInEditor (transcript & tmux fallback)
+    const convProvider = makeProvider();
+    const convWs = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-conv-ws-'));
+    const savedFolders = vscode.workspace.workspaceFolders;
+    const savedCapture = captureOutput;
+    const savedTrack = trackNewSessions;
+    try {
+      vscode.workspace.workspaceFolders = [{ uri: { fsPath: convWs } }];
+      invalidateWorkspacePathCache();
+      trackNewSessions = true;
+      subSessions.clear();
+      const claudeSess = await convProvider.sessionNameForInstance('claude');
+      const ocSess = await convProvider.sessionNameForInstance('opencode');
+      subSessions.set(claudeSess, { path: convWs, root: '', agent: 'claude', options: {} });
+      subSessions.set(ocSess, { path: convWs, root: '', agent: 'opencode', options: {} });
+      convProvider.agentState.claude.present = true;
+      convProvider.agentState.opencode.present = true;
+      convProvider.activeAgent = 'claude';
+
+      // Transcript-backed copy on Claude tab
+      const transcriptFile = path.join(convWs, 'claude-session.jsonl');
+      fs.writeFileSync(transcriptFile, claudeJsonl, 'utf8');
+      convProvider.tails.claude.file = transcriptFile;
+      clipboardWrites.length = 0;
+      messages.length = 0;
+      const copied = await convProvider.copyConversation('claude');
+      assert.strictEqual(copied.ok, true);
+      assert.strictEqual(copied.source, 'transcript');
+      assert.strictEqual(clipboardWrites.length, 1);
+      assert.ok(clipboardWrites[0].includes('Fix the login bug'));
+      assert.strictEqual(lastOfType('conversationCopied')?.agent, 'claude');
+
+      // Tmux scrollback fallback on non-active OpenCode tab via webview message
+      captureOutput = '\x1b[1mUser:\x1b[0m hi\nOpenCode: hello from scrollback   \n';
+      calls.length = 0;
+      clipboardWrites.length = 0;
+      await convProvider.onMessage({ type: 'copyConversation', agent: 'opencode' });
+      const capCall = calls.find((c) => c.args[0] === 'capture-pane');
+      assert.ok(capCall, 'should invoke tmux capture-pane for terminal scrollback');
+      assert.ok(capCall.args.includes('-S') && capCall.args[capCall.args.indexOf('-S') + 1] === '-',
+        'must capture from start of scrollback (-S -)');
+      assert.strictEqual(clipboardWrites[0], 'User: hi\nOpenCode: hello from scrollback\n');
+
+      // Open conversation in editor file (.claude/agentmux/conversation-*.md)
+      openedDocuments.length = 0;
+      messages.length = 0;
+      const opened = await convProvider.openConversationInEditor('claude');
+      assert.strictEqual(opened.ok, true);
+      assert.ok(opened.filePath.includes(path.join('.claude', 'agentmux', 'conversation-claude-')));
+      assert.ok(opened.filePath.endsWith('.md'));
+      assert.ok(fs.existsSync(opened.filePath), 'exported conversation file should exist on disk');
+      assert.ok(fs.readFileSync(opened.filePath, 'utf8').includes('Fix the login bug'));
+      assert.strictEqual(openedDocuments.length, 1);
+      assert.strictEqual(openedDocuments[0].doc.fsPath, opened.filePath);
+      assert.strictEqual(openedDocuments[0].opts.preview, false);
+      assert.strictEqual(lastOfType('conversationOpened')?.filePath, opened.filePath);
+
+      // Webview HTML includes tab context menu and footer export buttons
+      const html = convProvider.html({ cspSource: 'vscode-webview://test', asWebviewUri: (u) => String(u) });
+      assert.ok(html.includes('id="tab-context-menu"'));
+      assert.ok(html.includes('data-tab-action="copyConversation"'));
+      assert.ok(html.includes('data-tab-action="openConversation"'));
+      assert.ok(html.includes('id="btn-copy-conv"'));
+      assert.ok(html.includes('id="btn-open-conv"'));
+    } finally {
+      trackNewSessions = savedTrack;
+      subSessions.clear();
+      captureOutput = savedCapture;
+      vscode.workspace.workspaceFolders = savedFolders;
+      invalidateWorkspacePathCache();
+      convProvider.closeIpcServer();
+      fs.rmSync(convWs, { recursive: true, force: true });
     }
   }
 

@@ -108,6 +108,13 @@ module.exports = {
       <div id="agent-launch-menu" class="launch-menu hidden" role="menu">${launchMenuHtml}${freeMenuHtml}
       </div>
     </div>
+    <div id="tab-context-menu" class="tab-context-menu hidden" role="menu" aria-label="Tab actions">
+      <button role="menuitem" data-tab-action="copyConversation">Copy conversation</button>
+      <button role="menuitem" data-tab-action="openConversation">Open conversation in editor</button>
+      <div class="launch-sep" role="separator"></div>
+      <button role="menuitem" data-tab-action="renameInstance">Rename tab…</button>
+      <button role="menuitem" data-tab-action="killInstance" class="danger">Kill session</button>
+    </div>
     <div id="screen-wrap">
       <div id="terminal">
         <div id="history-spacer" aria-hidden="true"></div>
@@ -155,6 +162,8 @@ module.exports = {
     <div id="statusbar">
       <span id="status-name" title="tmux session"></span>
       <span id="status-right">
+        <button id="btn-copy-conv" class="footer-action" title="Copy conversation to clipboard" aria-label="Copy conversation to clipboard"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5" y="5" width="8.5" height="9" rx="1.4" stroke="currentColor" stroke-width="1.3"/><path d="M3.5 11H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
+        <button id="btn-open-conv" class="footer-action" title="Open conversation in editor" aria-label="Open conversation in editor"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 2.5h5l3 3V13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 2.5v3h3M5.5 8.5h5M5.5 11h3.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></button>
         <button id="btn-timeline" class="footer-action" title="Session timeline" aria-label="Session timeline">◷</button>
         <button id="btn-arbiter" class="footer-action" title="Ask the agents (arbiter)" aria-label="Ask the agents">⚖</button>
         <button id="btn-findings" class="footer-action hidden" title="Request findings and hand back" aria-label="Request findings and hand back">↩</button>
