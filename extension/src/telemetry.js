@@ -230,10 +230,9 @@ class TranscriptTail {
 
 // ---- workspace event ledger --------------------------------------------------
 // Append-only JSONL under .claude/agentmux/: session lifecycle, turns, discarded
-// input and every handoff transition. It powers the Timeline overlay and lets a
-// delivered handoff survive an extension-host restart (rehydrated as
-// manual-accept only — never resent). Writes are serialized and fire-and-forget
-// so a slow disk can never block the tick or input paths.
+// input, handoffs and arbiter rounds. It powers the Timeline overlay. Writes are
+// serialized and fire-and-forget so a slow disk can never block the tick or
+// input paths.
 class EventLog {
   constructor() {
     this._queue = Promise.resolve();

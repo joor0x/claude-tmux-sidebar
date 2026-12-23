@@ -1,7 +1,7 @@
 'use strict';
 
 // ClaudeTmuxView methods:
-// Arbiter rounds and releasing Pair Mode.
+// Arbiter rounds (parallel answers, side-by-side comparison).
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 
 const vscode = require('vscode');
@@ -25,7 +25,7 @@ module.exports = {
   // ---- arbiter mode --------------------------------------------------------------
   // One question, selected running agents in parallel, answers gathered through
   // the .claude channel (pane markers as fallback), verdict picked by the user;
-  // the winner becomes the Pair-Mode writer.
+  // picking a winner switches to that tab and tells it to proceed (no lock).
   // Every RUNNING managed agent is eligible; agents that are not started simply
   // sit the round out, and busy/unchecked agents can be excluded in the dialog
   // as long as at least two ready agents participate.
@@ -254,8 +254,6 @@ module.exports = {
     if (!arb || arb.id !== message.id || arb.phase !== 'verdict') return;
     const winner = message.winner;
     if (!this.hasInstance(winner) || !arb.answers?.[winner]) return;
-    this.writerAgent = winner;
-    this.context.workspaceState.update('claudeTmux.pairWriter', winner);
     this.eventLog.append({ type: 'arbiter', id: arb.id, phase: 'decided', winner });
     this.cleanupChannel(arb.id);
     this.arbiter = null;
@@ -263,7 +261,7 @@ module.exports = {
     this.switchAgent(winner);
     this.postAgents();
     if (this.view) this.view.webview.postMessage({ type: 'arbiterDone', id: arb.id, winner });
-    vscode.window.showInformationMessage(`AgentMux: ${this.instanceLabel(winner)} won the arbiter round and is now the Pair Mode writer.`);
+    vscode.window.showInformationMessage(`AgentMux: ${this.instanceLabel(winner)} selected — switched to its tab to proceed.`);
   },
 
   cancelArbiter(id) {
@@ -274,16 +272,5 @@ module.exports = {
     this.arbiter = null;
     this.postAgents();
     if (this.view) this.view.webview.postMessage({ type: 'arbiterCancelled' });
-  },
-
-  cancelPairMode() {
-    if (this.handoff) {
-      vscode.window.showInformationMessage('Finish or cancel the current handoff first.');
-      return;
-    }
-    this.writerAgent = null;
-    this.context.workspaceState.update('claudeTmux.pairWriter', undefined);
-    this.postAgents();
-    vscode.window.showInformationMessage('Pair Mode lock released. Both tabs accept input again.');
   },
 };

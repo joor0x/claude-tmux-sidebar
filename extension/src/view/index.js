@@ -40,8 +40,6 @@ class ClaudeTmuxView {
     this.initInstances();
     const savedAgent = context.workspaceState.get('claudeTmux.activeAgent');
     this.activeAgent = this.hasInstance(savedAgent) ? savedAgent : (AGENT_IDS[0] || 'claude');
-    const savedWriter = context.workspaceState.get('claudeTmux.pairWriter');
-    this.writerAgent = this.hasInstance(savedWriter) ? savedWriter : null;
     this.unseen = 0;   // changes seen while the view was hidden (badge count)
     this._lastHiddenTickAt = 0;
     this._tickRunning = false;
@@ -57,7 +55,6 @@ class ClaudeTmuxView {
     this.eventLog = new EventLog();
     this._statusItem = null;
     this.arbiter = null;
-    this.lastCompletedHandoff = null;
     this.focusHistory = [];   // most recently focused agents first, for the toggle
     this._presenceRunning = false;
     this._presenceHiddenSkips = 0;
@@ -134,10 +131,6 @@ class ClaudeTmuxView {
     delete this.sessionCache[id];
     delete this.tails[id];
     this.focusHistory = (this.focusHistory || []).filter((a) => a !== id);
-    if (this.writerAgent === id) {
-      this.writerAgent = null;
-      this.context.workspaceState.update('claudeTmux.pairWriter', undefined);
-    }
     return true;
   }
 
@@ -597,7 +590,6 @@ class ClaudeTmuxView {
     // auto-resume below finds them running instead of starting a second agent.
     this.checkRestoreAfterReboot().then(() => this.maybeAutoResume());
     this.runPreflight();
-    this.rehydrateHandoff();
     this.sweepChannel();
   }
 
@@ -648,10 +640,7 @@ class ClaudeTmuxView {
       case 'confirmHandoff': return this.confirmHandoff(m);
       case 'updateHandoffDetails': return this.updateHandoffDetails(m);
       case 'updateHandoffDraft': return this.updateHandoffDraft(m);
-      case 'acceptHandoff': return this.acceptHandoff(m.id);
       case 'cancelHandoff': return this.cancelHandoff(m.id);
-      case 'cancelPair': return this.cancelPairMode();
-      case 'requestFindings': return this.requestFindings();
       case 'prepareArbiter': return this.prepareArbiter();
       case 'createArbiter': return this.createArbiter(m);
       case 'arbiterPick': return this.arbiterPick(m);

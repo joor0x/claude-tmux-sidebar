@@ -41,7 +41,7 @@ module.exports = {
   queueInput(agent, data, immediate = false, system = false, forcePaste = false) {
     if (!this.hasInstance(agent) || !data) return Promise.resolve();
     const queue = this.inputQueues[agent];
-    if (!system && this.handoff && ['drafting', 'delivering', 'awaitingAck', 'ackTimeout'].includes(this.handoff.phase)) {
+    if (!system && this.handoff && ['drafting', 'delivering'].includes(this.handoff.phase)) {
       if (this.view) this.view.webview.postMessage({ type: 'inputSuspended', agent, reason: 'handoff' });
       return Promise.resolve(false);
     }
@@ -52,10 +52,6 @@ module.exports = {
     }
     if (queue.suspended && !system) {
       if (this.view) this.view.webview.postMessage({ type: 'inputSuspended', agent });
-      return Promise.resolve(false);
-    }
-    if (!system && this.writerAgent && agent !== this.writerAgent) {
-      if (this.view) this.view.webview.postMessage({ type: 'inputLocked', agent, writerAgent: this.writerAgent });
       return Promise.resolve(false);
     }
     const cwd = normalizedWorkspace();
@@ -153,7 +149,7 @@ module.exports = {
   async handlePasteImage(message) {
     const agent = message?.agent || this.activeAgent;
     if (!this.hasInstance(agent)) return { ok: false, reason: 'unknown-agent' };
-    if (this.handoff && ['drafting', 'delivering', 'awaitingAck', 'ackTimeout'].includes(this.handoff.phase)) {
+    if (this.handoff && ['drafting', 'delivering'].includes(this.handoff.phase)) {
       if (this.view) this.view.webview.postMessage({ type: 'inputSuspended', agent, reason: 'handoff' });
       return { ok: false, reason: 'handoff' };
     }
@@ -161,10 +157,6 @@ module.exports = {
       && (!Array.isArray(this.arbiter.participants) || this.arbiter.participants.includes(agent))) {
       if (this.view) this.view.webview.postMessage({ type: 'inputSuspended', agent, reason: 'arbiter' });
       return { ok: false, reason: 'arbiter' };
-    }
-    if (this.writerAgent && agent !== this.writerAgent) {
-      if (this.view) this.view.webview.postMessage({ type: 'inputLocked', agent, writerAgent: this.writerAgent });
-      return { ok: false, reason: 'pair-locked' };
     }
     const mime = String(message?.mime || '').toLowerCase().split(';')[0].trim();
     const ext = IMAGE_MIME_EXT[mime];

@@ -139,11 +139,11 @@ Control already on, for example `["claude", "antigravity"]`:
   the VS Code / VSCodium File Explorer onto the terminal mirror to attach its
   path.
 
-## Pair Mode: exact workflow
+## Handoff: exact workflow
 
 1. Finish or pause the current agent and select its tab.
 2. Press `⇄` in the footer or run **AgentMux: Hand off to the other agent…**.
-3. Add any optional context for the other agent, then press **Create handoff**.
+3. Pick the target local agent and add any optional context, then press **Create handoff**.
    Opening this step does not send anything to either agent.
 4. AgentMux asks the source agent to create a concise, standalone handoff
    specifically for the target. No raw chat tail is used as the summary.
@@ -152,19 +152,11 @@ Control already on, for example `["claude", "antigravity"]`:
    add, delete or replace anything before pressing **Send handoff**.
 7. The edited text is delivered unchanged. By default it is written to
    `.claude/agentmux/handoff-<id>.md` and only a short pointer prompt is pasted
-   into the target TUI; the target acknowledges by creating
-   `.claude/agentmux/ack-<id>` (write-restricted agents print the marker line
-   instead — same rules, automatic fallback). AgentMux waits for the
-   acknowledgement before moving the writer diamond. On timeout, accept manually
-   or dismiss; AgentMux never resends the work automatically. A delivered
-   handoff survives a VS Code restart and is offered again as manual-accept.
-8. After a review-mode handoff, `↩` asks the reviewer for a structured findings
-   report and hands it back to the original author (same transaction rules,
-   linked to the original handoff).
-9. Press `⇄` from the writer to hand the work back, or `◇` to unlock both tabs.
-   `◷` opens the Timeline: session starts/stops, turns with durations and git
-   deltas, discarded input, and every handoff/arbiter transition, all recorded
-   in `.claude/agentmux/ledger.jsonl`.
+   into the target TUI; AgentMux switches to the target tab immediately without
+   locking other tabs or waiting for an ACK.
+8. `◷` opens the Timeline: session starts/stops, turns with durations and git
+   deltas, discarded input, and handoff/arbiter events, all recorded in
+   `.claude/agentmux/ledger.jsonl`.
 
 ## Arbiter: ask the agents
 
@@ -176,14 +168,12 @@ between 15s and 1800s), and type one question. AgentMux delivers it to the
 selected agents in parallel with an answers-only, no-file-changes instruction.
 All marked answers are collected through `.claude/agentmux/answer-<id>-<agent>.md`
 (pane markers as fallback) and shown stacked for comparison. Picking a winner
-makes that agent the Pair Mode writer and tells it to proceed; input stays
-paused only for the participating panes while answers are being gathered
-(cancellable).
+switches to that agent's tab and tells it to proceed (without locking other
+tabs); input stays paused only for the participating panes while answers are
+being gathered (cancellable).
 
-Pair Mode never commits, resets or reverts the working tree. Its lock applies to
-this VS Code view only; another tmux client can still type into either session.
-The target gets a snapshot, not a continuous hidden chat channel, which keeps
-file ownership explicit and prevents automatic concurrent edits.
+Handoff never commits, resets or reverts the working tree. The target gets a
+snapshot, not a continuous hidden chat channel.
 
 The handoff is rejected while either agent is marked working and the editor
 stays open on validation or delivery errors. Because activity is inferred from
@@ -447,8 +437,6 @@ AgentMux will not be adopted; one AgentMux starts is unaffected.
 - **A tab disappeared**: its matching workspace tmux ended. Restart it from `+`.
 - **The tmux still exists but its tab disappeared**: the Claude/Codex TUI exited
   to its shell. Use `+` to start it again; handoffs are never sent to that shell.
-- **A tab is read-only**: Pair Mode assigned the other agent as writer; hand off
-  from that writer or press `◇` to release the lock.
 - **Codex has no history**: keep the default `--no-alt-screen` in
   `claudeTmux.codexArgs`; older output is still limited by tmux history.
 - **Claude or Codex command not found**: install the CLI on the extension host

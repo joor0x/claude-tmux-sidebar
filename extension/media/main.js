@@ -18,7 +18,6 @@
   const btnCopyConv = document.getElementById('btn-copy-conv');
   const btnOpenConv = document.getElementById('btn-open-conv');
   const btnPair = document.getElementById('btn-pair');
-  const btnUnlock = document.getElementById('btn-unlock');
   const handoffModal = document.getElementById('handoff-modal');
   const handoffTitle = document.getElementById('handoff-title');
   const handoffMode = document.getElementById('handoff-mode');
@@ -75,7 +74,6 @@
   const TAB_EL = byAgent((id) => document.getElementById(`tab-${id}`));
   const LAUNCH_BTN = byAgent((id) => [...launchMenu.querySelectorAll(`button[data-agent="${id}"]`)]);
   let activeAgent = AGENT_IDS.includes('claude') ? 'claude' : AGENT_IDS[0];
-  let writerAgent = null;
   let handoffPhase = null;
   let handoffDraft = null;
   let handoffCurrentMode = 'continue';
@@ -125,7 +123,6 @@
       const mark = info?.mark || baseMeta.mark || id.slice(0, 2).toUpperCase();
       btn.innerHTML = `<span class="agent-mark" aria-hidden="true">${esc(mark)}</span>`
         + `<span class="agent-text"><span class="agent-label">${esc(label)}</span><span class="agent-subtitle"></span></span>`
-        + '<span class="writer-mark" aria-hidden="true">◆</span>'
         + '<span class="agent-state" aria-hidden="true"></span>'
         + `<span class="tab-close" role="button" tabindex="-1" title="Kill session" aria-label="Kill ${esc(label)}">×</span>`;
       tabList.appendChild(btn);
@@ -932,9 +929,8 @@
   let composing = false;
   let paneMode = ''; // tmux mode the pane sits in (copy-mode): typing here leaves it
   function isInputLocked() {
-    return ['drafting', 'delivering', 'awaitingAck', 'ackTimeout'].includes(handoffPhase)
-      || (['delivering', 'gathering'].includes(arbiterPhase) && arbiterParticipants.includes(activeAgent))
-      || (!!writerAgent && activeAgent !== writerAgent);
+    return ['drafting', 'delivering'].includes(handoffPhase)
+      || (['delivering', 'gathering'].includes(arbiterPhase) && arbiterParticipants.includes(activeAgent));
   }
 
   // ---- prompt recall (Alt+Up) --------------------------------------------------
@@ -1380,12 +1376,11 @@
     }, ms);
   }
   function applyPairLock() {
-    const transactionLocked = ['drafting', 'delivering', 'awaitingAck', 'ackTimeout'].includes(handoffPhase);
+    const transactionLocked = ['drafting', 'delivering'].includes(handoffPhase);
     const arbiterLocked = ['delivering', 'gathering'].includes(arbiterPhase) && arbiterParticipants.includes(activeAgent);
     const locked = isInputLocked();
     screen.classList.toggle('input-locked', locked);
     screen.setAttribute('aria-readonly', locked ? 'true' : 'false');
-    btnUnlock.classList.toggle('hidden', !writerAgent);
     if (Date.now() < hintOverrideUntil) return;
     const inHistory = scrollState[activeAgent]?.historyMode;
     const multi = allTabs().filter((t) => !t.classList.contains('hidden')).length > 1;
@@ -1393,12 +1388,11 @@
     const hint = transactionLocked
       ? 'handoff in progress'
       : arbiterLocked ? 'arbiter round in progress'
-        : locked ? `Pair Mode · ${cap(writerAgent)} is writer`
-          : inHistory ? 'scrollback — wheel down at the end returns to live'
-            : paneMode ? `pane is in tmux ${paneMode} · typing here leaves it`
-              // Advertise the two invisible shortcuts — scrollback and prompt
-              // recall — or nobody ever finds them.
-              : `${base} · ⇧PgUp scroll · ⌥↑ prompts · F6 out`;
+        : inHistory ? 'scrollback — wheel down at the end returns to live'
+          : paneMode ? `pane is in tmux ${paneMode} · typing here leaves it`
+            // Advertise the two invisible shortcuts — scrollback and prompt
+            // recall — or nobody ever finds them.
+            : `${base} · ⇧PgUp scroll · ⌥↑ prompts · F6 out`;
     if (hint === lastHint) return;
     lastHint = hint;
     hintEl.textContent = hint;
@@ -1434,11 +1428,9 @@
   });
 
   function renderAgents(message) {
-    writerAgent = message.writerAgent || null;
     handoffPhase = message.handoffPhase || null;
     arbiterPhase = message.arbiterPhase || null;
     arbiterParticipants = Array.isArray(message.arbiterParticipants) ? message.arbiterParticipants : [];
-    btnFindings.classList.toggle('hidden', !message.handBack);
     document.body.classList.toggle('tab-subtitles', !!message.tabSubtitles);
     const order = Array.isArray(message.order) && message.order.length ? message.order : AGENT_IDS;
     INSTANCE_IDS = order.slice();
@@ -1487,12 +1479,11 @@
       if (!present && frameCache[agent].frame != null) frameCache[agent] = { frame: null, meta: '', name: '', latencyMs: 0 };
       tab.classList.toggle('hidden', !present);
       tab.classList.toggle('active', agent === activeAgent);
-      tab.classList.toggle('writer', writerAgent === agent);
       for (const name of ['working', 'done', 'needs-input', 'idle']) tab.classList.toggle(`state-${name}`, status === name);
       tab.classList.toggle('attention-done', attention === 'done');
       tab.classList.toggle('attention-needs-input', attention === 'needs-input');
       const attentionLabel = attention === 'done' ? ', new completion' : attention === 'needs-input' ? ', awaiting input' : '';
-      const label = `${cap(agent)}: ${STATE_LABELS[status] || status}${attentionLabel}${writerAgent === agent ? ', Pair Mode writer' : ''}`;
+      const label = `${cap(agent)}: ${STATE_LABELS[status] || status}${attentionLabel}`;
       // Agents that write a conversation summary into the tmux pane title get
       // it as a second tooltip line — the cheapest "what is this tab doing".
       // A background agent stuck on a question also gets the question itself:
@@ -1577,7 +1568,7 @@
     const list = (Array.isArray(targets) ? targets : []).filter((id) => id && id !== source);
     const options = list.length ? list : (chosen ? [chosen] : []);
     handoffTarget.innerHTML = options
-      .map((id) => `<option value="${esc(id)}">${esc(cap(id))}${isCloudPeer(id) || agentPresence[id]?.present ? '' : ' (not running)'}</option>`)
+      .map((id) => `<option value="${esc(id)}">${esc(cap(id))}${agentPresence[id]?.present ? '' : ' (not running)'}</option>`)
       .join('');
     if (chosen && options.includes(chosen)) handoffTarget.value = chosen;
     const show = options.length > 1;
@@ -1596,7 +1587,6 @@
     handoffMeta.textContent = `${cap(handoffDraft.source)} → ${cap(handoffDraft.target)} · optional context`;
   });
   btnPair.addEventListener('click', () => vscode.postMessage({ type: 'prepareHandoff', source: activeAgent }));
-  btnUnlock.addEventListener('click', () => vscode.postMessage({ type: 'cancelPair' }));
 
   // ---- agents in other workspaces ----------------------------------------------
   // Working and waiting counts only: those are the two numbers that change what
@@ -1614,8 +1604,7 @@
     btnOthers.title = m.title || '';
   }
 
-  // ---- findings round-trip + arbiter -------------------------------------------
-  const btnFindings = document.getElementById('btn-findings');
+  // ---- arbiter -----------------------------------------------------------------
   const btnArbiter = document.getElementById('btn-arbiter');
   const arbiterModal = document.getElementById('arbiter-modal');
   const arbiterMeta = document.getElementById('arbiter-meta');
@@ -1623,7 +1612,6 @@
   const arbiterError = document.getElementById('arbiter-error');
   const arbiterSend = document.getElementById('arbiter-send');
   const arbiterCancel = document.getElementById('arbiter-cancel');
-  btnFindings.addEventListener('click', () => vscode.postMessage({ type: 'requestFindings' }));
   btnArbiter.addEventListener('click', () => vscode.postMessage({ type: 'prepareArbiter' }));
 
   function closeArbiter() {
@@ -1712,10 +1700,7 @@
   function fmtClock(ts) {
     try { return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch { return ''; }
   }
-  // A cloud handoff peer ("cloud:duet") is not an agent tab and has no label entry.
-  function isCloudPeer(agent) { return typeof agent === 'string' && agent.startsWith('cloud:'); }
   function cap(agent) {
-    if (isCloudPeer(agent)) return `${agent.slice(6)} (cloud)`;
     return AGENT_LABELS[agent] || agent || '';
   }
   function describeEvent(e) {
@@ -1804,12 +1789,6 @@
         type: 'createHandoff', id: handoffDraft.id, details: handoffText.value,
         target: handoffTarget.value || handoffDraft.target,
       });
-      return;
-    }
-    if (handoffDraft.phase === 'ackTimeout') {
-      handoffSend.disabled = true;
-      handoffSend.textContent = 'Accepting…';
-      vscode.postMessage({ type: 'acceptHandoff', id: handoffDraft.id });
       return;
     }
     if (handoffDraft.phase !== 'review') return;
@@ -1994,8 +1973,8 @@
       handoffDraft = {
         id: m.id, source: m.source, target: m.target, phase: 'collecting', details: m.details || '',
       };
-      handoffTitle.textContent = m.findings ? 'Request review findings' : 'Create AgentMux handoff';
-      handoffMeta.textContent = `${cap(m.source)} → ${cap(m.target)} · ${m.findings ? 'findings report back to the author' : 'optional context'}`;
+      handoffTitle.textContent = 'Create AgentMux handoff';
+      handoffMeta.textContent = `${cap(m.source)} → ${cap(m.target)} · optional context`;
       setHandoffTargets(m.targets, m.target, m.source);
       handoffModeLabel.classList.add('hidden');
       handoffMode.classList.add('hidden');
@@ -2073,9 +2052,8 @@
       handoffMode.disabled = false;
       handoffText.readOnly = false;
       handoffText.value = handoffDraft[handoffCurrentMode];
-      // Not an error: what a cloud agent will not be able to see. Sending stays possible.
-      handoffError.textContent = m.warning || '';
-      handoffError.classList.toggle('hidden', !m.warning);
+      handoffError.textContent = '';
+      handoffError.classList.add('hidden');
       handoffSend.disabled = false;
       handoffSend.textContent = 'Send handoff';
       handoffCancel.disabled = false;
@@ -2084,8 +2062,6 @@
       handoffModal.classList.remove('hidden');
       handoffText.focus();
       handoffText.setSelectionRange(0, 0);
-    } else if (m.type === 'inputLocked') {
-      applyPairLock();
     } else if (m.type === 'inputSuspended') {
       setHintOverride(m.reason === 'handoff' ? 'handoff in progress' : 'session operation in progress', 1200);
     } else if (m.type === 'imagePasted') {
@@ -2147,15 +2123,6 @@
       handoffError.classList.remove('hidden');
       handoffSend.disabled = true;
       handoffSend.textContent = 'Unavailable';
-    } else if (m.type === 'handoffAwaitingAck') {
-      if (!handoffDraft || handoffDraft.id !== m.id) return;
-      handoffDraft.phase = 'awaitingAck';
-      handoffText.readOnly = true;
-      handoffMode.disabled = true;
-      handoffSend.disabled = true;
-      handoffSend.textContent = 'Waiting for ACK…';
-      handoffCancel.disabled = true;
-      handoffError.classList.add('hidden');
     } else if (m.type === 'handoffDelivering') {
       if (!handoffDraft || handoffDraft.id !== m.id) return;
       handoffDraft.phase = 'delivering';
@@ -2164,22 +2131,6 @@
       handoffCancel.disabled = true;
       handoffSend.disabled = true;
       handoffSend.textContent = 'Sending…';
-    } else if (m.type === 'handoffAckTimeout') {
-      if (!handoffDraft || handoffDraft.id !== m.id) return;
-      handoffDraft.phase = 'ackTimeout';
-      handoffSend.disabled = false;
-      handoffSend.textContent = 'Accept manually';
-      handoffCancel.disabled = false;
-      handoffCancel.textContent = 'Dismiss';
-      handoffError.textContent = 'Delivered, but acknowledgement was not observed. Accept manually to transfer ownership, or dismiss (nothing is ever resent).';
-      handoffError.classList.remove('hidden');
-    } else if (m.type === 'handoffManualError') {
-      if (!handoffDraft || handoffDraft.id !== m.id) return;
-      handoffSend.disabled = !!m.stale;
-      handoffSend.textContent = m.stale ? 'Prepare again' : 'Accept manually';
-      handoffCancel.disabled = !m.stale;
-      handoffError.textContent = m.error || 'The target is no longer available.';
-      handoffError.classList.remove('hidden');
     } else if (m.type === 'handoffCancelled') {
       handoffModal.classList.add('hidden');
       handoffDraft = null;
@@ -2290,7 +2241,7 @@
           + `<input type="checkbox" name="arbiter-agent" value="${esc(c.id)}"${c.selected && !c.busy ? ' checked' : ''}${c.busy ? ' disabled' : ''}>`
           + `<span class="arb-agent-name">${esc(label)}</span>${modelTag}${statusTag}</label>`;
       }).join('');
-      arbiterMeta.textContent = 'Ask selected running agents in parallel, no file changes. The winner becomes Pair Mode writer.';
+      arbiterMeta.textContent = 'Ask selected running agents in parallel, no file changes.';
       arbiterBody.innerHTML =
         `<div class="arb-section">`
         + `<div class="arb-row-head"><span>Participants (min 2)</span><span id="arbiter-selected-count" class="arb-count"></span></div>`
@@ -2325,7 +2276,7 @@
     } else if (m.type === 'arbiterVerdict') {
       if (!arbiterState || arbiterState.id !== m.id) return;
       arbiterState.phase = 'verdict';
-      arbiterMeta.textContent = 'Pick the answer to act on — the winner becomes the Pair Mode writer.';
+      arbiterMeta.textContent = 'Pick the answer to act on — AgentMux switches to that agent and tells it to proceed.';
       const models = m.models || {};
       const side = (agent, text) => {
         const modelTag = models[agent] ? ` <span class="arb-agent-model">${esc(models[agent])}</span>` : '';

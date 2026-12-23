@@ -64,7 +64,7 @@ module.exports = {
     // narrow to say anything useful.
     const tabsHtml = roster.map((a) => `
       <button id="tab-${esc(a.id)}" class="agent-tab hidden" role="tab" data-agent="${esc(a.id)}" aria-selected="false" aria-controls="screen" style="--agent-accent: ${esc(accentChannels(a.accent))}">
-        <span class="agent-mark" aria-hidden="true">${esc(a.mark)}</span><span class="agent-text"><span class="agent-label">${esc(a.label)}</span><span class="agent-subtitle"></span></span><span class="writer-mark" aria-hidden="true">◆</span><span class="agent-state" aria-hidden="true"></span><span class="tab-close" role="button" tabindex="-1" title="Kill session" aria-label="Kill ${esc(a.label)}">×</span>
+        <span class="agent-mark" aria-hidden="true">${esc(a.mark)}</span><span class="agent-text"><span class="agent-label">${esc(a.label)}</span><span class="agent-subtitle"></span></span><span class="agent-state" aria-hidden="true"></span><span class="tab-close" role="button" tabindex="-1" title="Kill session" aria-label="Kill ${esc(a.label)}">×</span>
       </button>`).join('');
     // The same accent leads every entry that names an agent, so the launcher
     // and the tabs teach the same colour.
@@ -166,9 +166,7 @@ module.exports = {
         <button id="btn-open-conv" class="footer-action" title="Open conversation in editor" aria-label="Open conversation in editor"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 2.5h5l3 3V13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 2.5v3h3M5.5 8.5h5M5.5 11h3.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></button>
         <button id="btn-timeline" class="footer-action" title="Session timeline" aria-label="Session timeline">◷</button>
         <button id="btn-arbiter" class="footer-action" title="Ask the agents (arbiter)" aria-label="Ask the agents">⚖</button>
-        <button id="btn-findings" class="footer-action hidden" title="Request findings and hand back" aria-label="Request findings and hand back">↩</button>
-        <button id="btn-pair" class="footer-action" title="Hand off to the other agent" aria-label="Hand off to the other agent">⇄</button>
-        <button id="btn-unlock" class="footer-action hidden" title="Release Pair Mode lock" aria-label="Release Pair Mode lock">◇</button>
+        <button id="btn-pair" class="footer-action" title="Hand off to another agent" aria-label="Hand off to another agent">⇄</button>
         <button id="btn-others" class="footer-others hidden" aria-label="Agents in other workspaces"></button>
         <span id="status-limits" title=""></span>
         <span id="status-meta"></span>
@@ -179,7 +177,7 @@ module.exports = {
     <div id="arbiter-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="arbiter-title">
       <div class="modal-card">
         <div class="modal-title" id="arbiter-title">Ask the agents</div>
-        <div class="modal-meta" id="arbiter-meta">One question, two independent answers, no file changes. The winner becomes Pair Mode writer.</div>
+        <div class="modal-meta" id="arbiter-meta">One question, independent answers in parallel, no file changes.</div>
         <div id="arbiter-body">
           <textarea id="arbiter-text" spellcheck="false" placeholder="Design question, bug diagnosis, 'which approach is right'…"></textarea>
         </div>

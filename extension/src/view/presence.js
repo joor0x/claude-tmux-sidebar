@@ -168,20 +168,6 @@ module.exports = {
         if (this.removeExtraInstance(extraId)) changed = true;
       }
 
-      if (this.writerAgent && !this.agentState[this.writerAgent]?.present) {
-        this.writerAgent = null;
-        this.context.workspaceState.update('claudeTmux.pairWriter', undefined);
-        changed = true;
-      }
-
-      if (this.lastCompletedHandoff) {
-        const { source, target } = this.lastCompletedHandoff;
-        if (!this.agentState[source]?.present || !this.agentState[target]?.present) {
-          this.lastCompletedHandoff = null;
-          changed = true;
-        }
-      }
-
       if (!this.agentState[this.activeAgent]?.present) {
         const fallback = this.presentAgents()[0] || (this.hasInstance(this.activeAgent) ? null : (AGENT_IDS[0] || 'claude'));
         if (fallback && fallback !== this.activeAgent) {

@@ -138,7 +138,6 @@ body.tab-subtitles .agent-tab.has-subtitle .agent-subtitle { display: block; }
 /* Below ~46px there is room for the mark and the state dot only. */
 @container (max-width: 46px) {
   .agent-mark { font-size: 10px; }
-  .agent-tab.writer .writer-mark { display: none; }
 }
 .agent-tab {
   transition: background-color .12s ease, color .12s ease, border-color .12s ease;
@@ -165,8 +164,6 @@ body.tab-subtitles .agent-tab.has-subtitle .agent-subtitle { display: block; }
   opacity: .65;
   transition: opacity .15s ease, transform .15s ease;
 }
-.writer-mark { display: none; font-size: 7px; color: var(--vscode-focusBorder, #4daafc); }
-.agent-tab.writer .writer-mark { display: inline; }
 .agent-tab.state-working .agent-state {
   background: #58c7d5;
   opacity: 1;
@@ -925,7 +922,7 @@ button.primary:hover { background: var(--vscode-button-hoverBackground, #1177bb)
 .footer-others.attn { color: var(--c-input); opacity: 1; }
 .footer-others:hover, .footer-others:focus-visible { opacity: 1; background: var(--vscode-toolbar-hoverBackground, var(--surface-2)); }
 
-/* ---- editable Pair Mode handoff ----------------------------------------- */
+/* ---- editable handoff --------------------------------------------------- */
 .modal {
   position: fixed;
   inset: 0;

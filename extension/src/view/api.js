@@ -16,8 +16,8 @@ module.exports = {
   // Commands that take arguments and RETURN values, so AgentMux can be driven
   // from a keybinding, a task or another extension instead of only by hand.
   // They are ordinary commands, held to the same rules as the side bar: the
-  // workspace check, the Pair Mode lock and the handoff/arbiter freeze all
-  // apply, and the reason for a refusal is returned rather than swallowed.
+  // workspace check and the handoff/arbiter freeze all apply, and the reason
+  // for a refusal is returned rather than swallowed.
 
   agentFromArgs(args, fallback = this.activeAgent) {
     const id = typeof args === 'string' ? args : args?.agent;
@@ -63,9 +63,6 @@ module.exports = {
     if (this.handoff || (this.arbiter && (!Array.isArray(this.arbiter.participants) || this.arbiter.participants.includes(agent)))) {
       return { ok: false, agent, reason: 'transaction-in-progress' };
     }
-    if (this.writerAgent && agent !== this.writerAgent) {
-      return { ok: false, agent, reason: 'pair-locked', writer: this.writerAgent };
-    }
     const submit = args?.submit !== false;
     const delivered = await this.queueInput(agent, submit ? `${text}\r` : text, true);
     return { ok: delivered !== false, agent, submitted: submit };
@@ -109,7 +106,6 @@ module.exports = {
         forMs: state.statusSince ? Date.now() - state.statusSince : 0,
         tool: state.lastTool || '',
         title: state.paneTitle || '',
-        writer: this.writerAgent === agent,
         mirrored: !!spec?.attachSession,
       };
     }

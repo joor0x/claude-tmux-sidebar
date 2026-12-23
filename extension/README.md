@@ -156,7 +156,7 @@ The toolbar actions always target the selected tab:
 |---|---|
 | Resume / switch | Resume the selected agent's past conversation(s) for this folder. |
 | Restart | Replace only the selected workspace tmux and relaunch its agent cleanly. |
-| Hand off | Open the editable Pair Mode handoff to another agent. |
+| Hand off | Open the editable handoff dialog to send a briefing to another local agent. |
 | Kill | Kill only the selected agent's workspace session. |
 | Manage | List this workspace's agent tmux sessions. |
 
@@ -182,7 +182,7 @@ You are no longer limited to one tab per CLI:
   affecting siblings. Double-click any tab (or run **AgentMux: Rename active
   agent instance…**) to give it a custom label persisted in tmux
   (`@agentmux_label`).
-- **Works across all features**: Pair Mode handoffs, Arbiter rounds, Git
+- **Works across all features**: Handoffs, Arbiter rounds, Git
   worktree isolation (`.agentmux/worktrees/<instanceId>`), per-session
   transcript telemetry, the `agentmux` CLI and MCP tools all address instances
   by their unique ID (`claude`, `claude-2`, `codex-2`, …).
@@ -231,10 +231,10 @@ same subfolder of its own worktree.
   VS Code / VSCodium File Explorer directly onto the mirror to insert their
   host paths into the active prompt.
 
-## Pair Mode
+## Handoff
 
-Pair Mode coordinates the agents sequentially and refuses a handoff while
-either side is detected as working:
+Handoff transfers a reviewed briefing from one local agent to another and
+refuses to start while either side is detected as working:
 
 1. Select the agent that currently owns the work and press `⇄`.
 2. Add optional details for the other agent. Nothing is sent until you press
@@ -245,19 +245,10 @@ either side is detected as working:
    the recommended next action.
 5. Fresh Git facts are added separately. Choose **Continue task**, **Review
    only** or **Review & Fix**, then freely edit the complete message.
-6. Only **Send handoff** delivers the reviewed message. By default the briefing
-   is written to `.claude/agentmux/handoff-<id>.md` and only a short pointer is
-   pasted into the target TUI; the target acknowledges by writing
-   `.claude/agentmux/ack-<id>` (or printing the marker line if it cannot write
-   files). On success it becomes the Pair Mode writer. If the best-effort
-   acknowledgement is not observed, AgentMux offers manual acceptance or
-   dismissal without ever resending. A delivered handoff even survives a VS Code
-   restart (rehydrated from the workspace ledger as manual-accept only).
-7. After a **Review only** / **Review & Fix** handoff completes, `↩` asks the
-   reviewer to author a structured findings report and hands it back to the
-   original author under the same acknowledgement rules.
-8. Hand back with `⇄`, release the lock with `◇`, or audit everything in the
-   `◷` Timeline.
+6. **Send handoff** delivers the reviewed message directly (by default written
+   to `.claude/agentmux/handoff-<id>.md` with a short pointer pasted into the
+   target TUI) and switches to the target tab — no writer locks or ACK
+   round-trips. Audit every event in the `◷` Timeline.
 
 ### Arbiter mode
 
@@ -267,8 +258,9 @@ agents to exclude them from a round (busy agents are automatically excluded
 rather than blocking idle ones) and adjust the response timeout per round or
 via `claudeTmux.arbiterTimeoutSeconds` (default `180`, range `15`–`1800`). All
 replies are gathered through the `.claude/agentmux` channel and shown side by
-side; the answer you pick makes that agent the Pair Mode writer and tells it to
-proceed. At least two running agents must be back at their prompt.
+side; picking an answer switches to that agent's tab and tells it to proceed
+(without locking other tabs). At least two running agents must be back at their
+prompt.
 
 The briefing capsule now includes recent commits, capped real diff hunks, your
 task file (`claudeTmux.handoffTodoFile`), optional verify-command output
@@ -294,9 +286,6 @@ question a notification offers its options as one-click answer buttons
 (explicit, identity-pinned, never automatic). Anyone attached to the tmux
 session from a real terminal sees the same facts on the tmux status line.
 
-The lock coordinates input sent through this side bar; it cannot stop a turn
-that was launched outside the extension or prevent a user/process attached to
-the same tmux session elsewhere from editing files.
 **Review only** is an instruction to the agent, not an operating-system sandbox.
 
 ## Shared `.claude` rules
@@ -328,13 +317,13 @@ keybinding, a task or another extension instead of only by hand:
 |---|---|---|
 | `claudeTmux.send` | `{ agent, text, submit }` | `{ ok, agent, reason }` |
 | `claudeTmux.capture` | `{ agent, lines, quiet }` | `{ ok, agent, session, text }` |
-| `claudeTmux.status` | `{ agent }` (omit for all) | `{ <agent>: { present, status, forMs, tool, title, writer } }` |
+| `claudeTmux.status` | `{ agent }` (omit for all) | `{ <agent>: { present, status, forMs, tool, title } }` |
 | `claudeTmux.waitFor` | `{ agent, status, timeoutMs }` | `{ ok, agent, status, reason }` |
 
 Together they make *send → wait for done → capture* a three-line script. They
-obey exactly the rules the side bar does — the workspace check, the Pair Mode
-lock, the handoff freeze — and return the reason for a refusal (`not-running`,
-`pair-locked`, `transaction-in-progress`) rather than swallowing it.
+obey exactly the rules the side bar does — the workspace check and the
+handoff/arbiter freeze — and return the reason for a refusal (`not-running`,
+`transaction-in-progress`) rather than swallowing it.
 
 A keybinding example:
 
@@ -399,7 +388,7 @@ Exposed MCP tools: `list_agents`, `get_agent_status`, `read_agent_output`, `prom
 Optional. [agent-bus](https://github.com/joor0x/claude-tmux-sidebar#agent-bus) is a small message queue (a Cloudflare Worker you deploy yourself) that lets you and your local agents exchange short messages with cloud agents such as `duet`, `dots` and `muse`. Once `~/.config/agent-bus/config.json` exists (`{"url": "https://…", "token": "…"}`), AgentMux adds:
 
 - **AgentMux: Send to Cloud (agent-bus)…** (`agentmux.busSend`, also the `$(cloud-upload)` status bar button). Pick `duet`, `dots` or `muse`, then type the message; it is pre-filled with the editor selection. A long or multi-line selection travels as the message body and the box holds the summary (max 300 characters).
-- **AgentMux: Check agent-bus inbox…** (`agentmux.busCheckInbox`, also the `$(inbox) N` status bar count). Lists the pending messages for `claude`, `codex` and `agy` without claiming them. Pick one, pick a running Claude, Codex or Antigravity session, and AgentMux types a prompt asking that agent to claim and process the message with the `agent-bus` skill. The usual send rules apply: nothing is typed into an agent that is waiting on a dialog, or past the Pair Mode lock.
+- **AgentMux: Check agent-bus inbox…** (`agentmux.busCheckInbox`, also the `$(inbox) N` status bar count). Lists the pending messages for `claude`, `codex` and `agy` without claiming them. Pick one, pick a running Claude, Codex or Antigravity session, and AgentMux types a prompt asking that agent to claim and process the message with the `agent-bus` skill. The usual send rules apply: nothing is typed into an agent that is waiting on a dialog.
 
 The count refreshes once a minute while the window is focused, and when the window regains focus. Without the config file there are no status bar items and no network requests.
 
@@ -409,13 +398,7 @@ The count refreshes once a minute while the window is focused, and when the wind
 |---|---|
 | `manual` | Nothing: the reply only raises the inbox count. |
 | `notify` (default) | A notification shows the reply's summary with a **Hand to <agent>** button. |
-| `auto` | The reply is handed over as soon as the agent is back at the prompt. Never over a dialog, mid-turn or past the Pair Mode lock; it is retried on the next refresh. |
-
-**Cloud Handoff.** With agent-bus configured, `duet (cloud)`, `dots (cloud)` and `muse (cloud)` appear as targets in the [Handoff](#pair-mode) dialog. The flow is the same as between local agents: the source agent writes the briefing (told that its reader only sees what is pushed), you review and edit it, and pick *Continue*, *Review only* or *Review & Fix*. **Send handoff** then posts one bus message with the briefing, repository, branch and commit instead of typing into a pane. Differences from a local handoff:
-
-- Nothing changes hands: there is no acknowledgement to wait for and the Pair Mode writer stays where it was. The cloud agent's answer comes back to the source session as a reply (above).
-- The review step warns when the branch has unpushed commits, was never pushed, or the tree has uncommitted changes. It does not block: a briefing that stands on its own can still be sent.
-- The message must fit the bus (8,000 characters as JSON), so the briefing carries no diff hunks or task list, and a longer text is refused with the number of characters to cut.
+| `auto` | The reply is handed over as soon as the agent is back at the prompt. Never over a dialog or mid-turn; it is retried on the next refresh. |
 
 Handing over types one line with the reply's id and summary; the agent claims the content itself through the skill. A reply for a session in another window is left to that window. The inbox tooltip lists the requests still waiting (`Waiting on duet (claimed): …`), and you are told when one is closed without an answer. This needs a Worker with reply support: see [Requests and replies](https://github.com/joor0x/claude-tmux-sidebar#requests-and-replies).
 
@@ -652,7 +635,7 @@ settings.
 | `claudeTmux.usageLimits` | `true` | Footer bars for account rate limits: Codex rollout logs, Claude's status line payload (a no-op statusLine only when yours defines none) or Anthropic's OAuth endpoint on a fresh credential, `agy -p /usage` for Antigravity — plus whatever providers the optional CodexBar CLI adds. |
 | `claudeTmux.eventLog` | `true` | Timeline ledger at `.claude/agentmux/ledger.jsonl`. |
 | `claudeTmux.tmuxStatusBar` | `true` | AgentMux facts on the tmux status line of agent sessions. |
-| `claudeTmux.fileChannel` | `true` | Handoffs/ACKs/arbiter answers travel as `.claude/agentmux` files. |
+| `claudeTmux.fileChannel` | `true` | Handoff briefings and arbiter answers travel as `.claude/agentmux` files. |
 | `claudeTmux.arbiterTimeoutSeconds` | `180` | Default response timeout in seconds for Arbiter rounds (15–1800, overridable per round). |
 | `claudeTmux.handoffDiffChars` | `6000` | Diff-hunk budget in briefings (0 disables). |
 | `claudeTmux.handoffTodoFile` | `tasks/todo.md` | Task file included in briefings (empty disables). |
@@ -688,8 +671,8 @@ settings.
 - This is a terminal mirror, not a full PTY. Mouse input is not forwarded.
 - Scrollback is bounded by `claudeTmux.scrollbackLines` and tmux's own history.
 - Multi-line paste is sent raw and a newline may submit input.
-- Pair Mode transfers a source-authored, target-specific snapshot and uses a
-  best-effort terminal acknowledgement; it remains sequential and user-reviewed.
+- Handoff transfers a source-authored, target-specific snapshot with fresh Git
+  facts, user-reviewed before delivery.
 - A tab disappears when the agent TUI exits even if its tmux shell remains; the
   launcher can start the agent again in that workspace session.
 

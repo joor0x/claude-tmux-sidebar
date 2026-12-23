@@ -134,9 +134,7 @@ function activate(context) {
       provider.resetInputQueues();
       provider.initInstances();
       provider.activeAgent = AGENT_IDS[0] || 'claude';
-      provider.writerAgent = null;
       provider.handoff = null;
-      provider.context.workspaceState.update('claudeTmux.pairWriter', undefined);
       provider.postAgents();
       provider.pollPresence(true);
       provider.tick(true);

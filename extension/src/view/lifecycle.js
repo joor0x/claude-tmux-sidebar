@@ -349,10 +349,6 @@ module.exports = {
     } else {
       if (inst) { inst.tmuxTarget = null; inst.customLabel = null; inst.cwd = null; }
       if (this.agentState[agent]) this.agentState[agent] = this.newAgentState();
-      if (this.writerAgent === agent) {
-        this.writerAgent = null;
-        this.context.workspaceState.update('claudeTmux.pairWriter', undefined);
-      }
     }
     if (this.activeAgent === agent) {
       const next = this.presentAgents()[0] || (AGENT_IDS[0] || 'claude');

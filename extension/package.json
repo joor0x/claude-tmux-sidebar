@@ -832,7 +832,7 @@
         "claudeTmux.eventLog": {
           "type": "boolean",
           "default": true,
-          "description": "Record session, turn and handoff events to .claude/agentmux/ledger.jsonl (powers the Timeline and crash-safe handoff recovery)."
+          "description": "Record session, turn, handoff and arbiter events to .claude/agentmux/ledger.jsonl (powers the Timeline)."
         },
         "claudeTmux.tmuxStatusBar": {
           "type": "boolean",
@@ -842,7 +842,7 @@
         "claudeTmux.fileChannel": {
           "type": "boolean",
           "default": true,
-          "description": "Exchange handoff briefings, acknowledgements and arbiter answers through .claude/agentmux/ files instead of pasting/scraping the terminal (pane markers remain the automatic fallback). .claude stays the only coordination medium between the agents."
+          "description": "Exchange handoff briefings and arbiter answers through .claude/agentmux/ files instead of pasting/scraping the terminal (pane markers remain the automatic fallback). .claude stays the only coordination medium between the agents."
         },
         "claudeTmux.busDeliverReplies": {
           "type": "string",

@@ -346,7 +346,7 @@ const {
   customAgentSpecs, registerCustomAgents, freeAgentId, mirroredSessionNames, baseSessionName,
   baseSessionNameForInstance, parseInstanceId, agentTypeOf, agentSpec, formatInstanceId,
   matchSessionToAgentType, formatTerminalPath, uriToHostPath, setMirrorStore, codexLaunchArgs,
-  CODEX_CLAUDE_RULES, agentSessionInfo, extractMarkedBlock, sourceHandoffPrompt, findingsPrompt,
+  CODEX_CLAUDE_RULES, agentSessionInfo, extractMarkedBlock, sourceHandoffPrompt,
   splitFusedCapture, diffFrameLines, TmuxControlClient, listCodexSessions, readFirstJsonLine,
   TranscriptTail, listSessions, AGENTS, AGENT_IDS, BUILTIN_AGENT_IDS, DEFAULT_ENABLED_AGENTS,
   rebuildAgentRegistry, enabledAgentsChanged, launchArgs, paneLooksLikeAgent, listOpencodeSessions,
@@ -359,7 +359,6 @@ const {
   idePickerOptions, readIdeLocks, lockCoversPath, lockMatchesFolders, parseOtherAgents,
   summarizeOtherAgents, parseHostSessions, HOST_SESSIONS_FORMAT, skillPath, agentmuxSkillText,
   ensureSkill, removeSkill, refreshInstalledSkills, SKILL_MARKER,
-  safeRemoteUrl, remoteSlug, cloudRepositoryState, cloudRepositoryLines,
   invalidateWorkspacePathCache, formatClaudeTranscript, formatCodexTranscript,
   formatPiTranscript, formatTmuxCapture, conversationFileName,
 } = internals;
@@ -821,10 +820,10 @@ async function run() {
     'only the current complete transaction block should be extracted'
   );
   const preview = provider.composeHandoffText({
-    id, source: 'claude', target: 'codex', authored: 'focused context', ackToken: 'abcdefghijklmnopqrstuvwx',
+    id, source: 'claude', target: 'codex', authored: 'focused context',
     repository: { branch: 'main', head: 'abc123', status: '(clean)', diff: '(none)', staged: '(none)' },
   }, 'continue');
-  assert.ok(!preview.includes('HANDOFF_ACK:abcdefghijklmnopqrstuvwx'), 'the delivered prompt must not contain the complete ACK marker that the pane echo could spoof');
+  assert.doesNotMatch(preview, /HANDOFF_ACK|Acknowledgement token/, 'lightweight handoffs do not include ACK protocol instructions');
 
   provider.handoff = {
     id: 'tx-rehydrate', source: 'claude', target: 'codex', phase: 'review',
@@ -835,19 +834,10 @@ async function run() {
   provider.postHandoffState();
   assert.strictEqual(messages.at(-1).continue, 'edited and persisted', 'a recreated webview must receive the latest editable handoff draft');
 
-  const originalWaitForHandoffAck = provider.waitForHandoffAck.bind(provider);
-  provider.waitForHandoffAck = async () => {};
   provider.handoff = {
     id, source: 'claude', target: 'codex', phase: 'review',
-    ackToken: 'current-secret-token',
     texts: { continue: edited, reviewOnly: edited, reviewFix: edited },
   };
-  await provider.confirmHandoff({
-    id, source: 'claude', target: 'codex', mode: 'continue',
-    text: 'Custom handoff\nHANDOFF_ACK:current-secret-token',
-  });
-  assert.strictEqual(provider.handoff.phase, 'review', 'a draft containing the current ACK marker must be rejected');
-  assert.strictEqual(lastOfType('handoffResult').ok, false);
   calls.length = 0;
   holdNextSend = true;
   provider.queueInput('codex', '\x04', true);
@@ -866,56 +856,19 @@ async function run() {
   calls.length = 0;
   failPaste = true;
   await provider.confirmHandoff({ id, source: 'claude', target: 'codex', mode: 'continue', text: edited });
-  assert.strictEqual(provider.writerAgent, null, 'failed delivery must not transfer Pair Mode ownership');
   assert.strictEqual(provider.handoff.phase, 'review', 'failed delivery must return to the editable review phase');
   assert.ok(lastOfType('handoffResult'), 'a failed delivery must report a handoff result');
   assert.strictEqual(lastOfType('handoffResult').ok, false);
   failPaste = false;
   calls.length = 0;
   await provider.confirmHandoff({ id, source: 'claude', target: 'codex', mode: 'continue', text: edited });
-  assert.strictEqual(provider.writerAgent, null, 'delivery alone must not transfer Pair Mode ownership');
-  assert.strictEqual(provider.handoff.phase, 'awaitingAck');
-  assert.strictEqual(provider.handoff.targetCreated, '1700000000', 'handoff delivery must pin the target tmux session identity');
-  assert.strictEqual(provider.handoff.targetGeneration, 'gen-a', 'handoff delivery must pin the target agent generation');
+  assert.strictEqual(provider.handoff, null, 'lightweight handoff finishes immediately upon delivery');
+  assert.strictEqual(provider.activeAgent, 'codex', 'delivery switches focus to the target agent');
+  assert.strictEqual(lastOfType('handoffResult').ok, true);
   assert.strictEqual(deliveredInput(), edited + '\r', 'handoff editor text must be sent unchanged, then submitted');
-  const transaction = provider.handoff;
-  provider.completeHandoff(transaction, false);
-  assert.strictEqual(provider.writerAgent, 'codex', 'the current ACK transaction transfers ownership');
-
-  provider.writerAgent = 'claude';
-  provider.handoff = {
-    id: 'tx-manual', source: 'claude', target: 'codex', phase: 'ackTimeout',
-    targetName: 'codex_claude-tmux-sidebar', targetCreated: '1700000000', targetGeneration: 'gen-a',
-  };
-  await provider.acceptHandoff('tx-stale');
-  assert.strictEqual(provider.writerAgent, 'claude', 'a stale manual acceptance must be ignored');
-  agentInfoOutput = '\t\tzsh\t1700000000\tgen-a\n';
-  await provider.acceptHandoff('tx-manual');
-  assert.strictEqual(provider.writerAgent, 'claude', 'manual acceptance must not target a stopped agent');
-  assert.strictEqual(messages.at(-1).type, 'handoffManualError');
-  agentInfoOutput = 'codex\t1\tcodex\t1700000000\tgen-b\n';
-  await provider.acceptHandoff('tx-manual');
-  assert.strictEqual(provider.writerAgent, 'claude', 'manual acceptance must reject a relaunched agent in the same tmux session');
-  assert.strictEqual(provider.handoff, null, 'a stale target identity must require a fresh handoff');
-  assert.strictEqual(messages.at(-1).stale, true);
-  agentInfoOutput = null;
-  provider.handoff = {
-    id: 'tx-manual-2', source: 'claude', target: 'codex', phase: 'ackTimeout',
-    targetName: 'codex_claude-tmux-sidebar', targetCreated: '1700000000', targetGeneration: 'gen-a',
-  };
-  await provider.acceptHandoff('tx-manual-2');
-  assert.strictEqual(provider.writerAgent, 'codex', 'manual acceptance after timeout transfers ownership once');
-
-  provider.waitForHandoffAck = originalWaitForHandoffAck;
-  provider.writerAgent = 'claude';
-  const ackTransaction = {
-    id: 'tx-ack', source: 'claude', target: 'codex', phase: 'awaitingAck',
-    targetName: 'codex_claude-tmux-sidebar', targetCreated: '1700000000', targetGeneration: 'gen-a', ackToken: 'ack-secret-token',
-  };
-  provider.handoff = ackTransaction;
-  captureOutput = 'Codex response\nHANDOFF_ACK:ack-secret-token\n';
-  await provider.waitForHandoffAck(ackTransaction, 100);
-  assert.strictEqual(provider.writerAgent, 'codex', 'only an observed current target ACK transfers ownership automatically');
+  // No Pair Mode lock: the source agent remains unlocked for input.
+  const sourceStillOpen = await provider.queueInput('claude', 'ok', true);
+  assert.notStrictEqual(sourceStillOpen, false, 'handoff delivery must not lock other agents');
   captureOutput = 'terminal frame\n';
 
   // ---- prompt recall reconstruction ---------------------------------------------
@@ -958,7 +911,6 @@ async function run() {
   // ---- channel-aware prompts -------------------------------------------------------
   settings.set('fileChannel', true);
   assert.match(sourceHandoffPrompt('claude', 'codex', 'tx9'), /\.claude\/agentmux\/draft-tx9\.md/);
-  assert.match(findingsPrompt('codex', 'claude', 'tx9'), /Confirmed issues/);
   assert.ok(!sourceHandoffPrompt('claude', 'codex', 'tx9').includes('HANDOFF_BEGIN:tx9'), 'the echoed prompt must never contain a complete marker');
   settings.set('fileChannel', false);
   assert.doesNotMatch(sourceHandoffPrompt('claude', 'codex', 'tx9'), /agentmux/);
@@ -1213,7 +1165,6 @@ async function run() {
   // Handoff peers: a third agent turns the target into a real choice.
   provider.handoff = null;
   provider.arbiter = null;
-  provider.writerAgent = null;
   for (const agent of AGENT_IDS) {
     provider.agentState[agent].present = true;
     provider.agentState[agent].status = 'idle';
@@ -1242,14 +1193,6 @@ async function run() {
   await provider.createHandoff({ id: multiId, details: '', target: 'antigravity' });
   assert.strictEqual(retargetTx.phase, 'review');
   assert.strictEqual(retargetTx.target, 'antigravity', 'the details step can re-point the handoff at another agent');
-  provider.handoff = null;
-
-  // A findings round-trip pins its target and must ignore a re-point attempt.
-  provider.prepareHandoff('codex', { target: 'claude', findings: true });
-  const findingsTx = provider.handoff;
-  assert.strictEqual(findingsTx.lockedTarget, true);
-  await provider.createHandoff({ id: findingsTx.id, details: '', target: 'antigravity' });
-  assert.strictEqual(findingsTx.target, 'claude', 'a pinned findings target must ignore a re-point attempt');
   provider.waitForHandoffDraft = realWaitForDraft;
   provider.handoff = null;
 
@@ -1363,10 +1306,19 @@ async function run() {
   assert.deepStrictEqual(Array.from(verdictMsg.participants), ['claude', 'codex']);
   assert.strictEqual(verdictMsg.models.claude, 'claude-opus-4-6');
 
+  // Picking a winner switches focus and tells it to proceed without locking other tabs.
+  deliveredAgents.length = 0;
+  provider.arbiterPick({ id: arbId, winner: 'codex' });
+  assert.strictEqual(provider.arbiter, null, 'picking a winner completes the arbiter round');
+  assert.strictEqual(provider.activeAgent, 'codex', 'picking a winner switches to its tab');
+  await waitForFlush(provider, 'codex');
+  assert.ok(deliveredAgents.includes('codex'), 'the winning agent is told to proceed');
+  const peerStillUnlocked = await provider.queueInput('claude', 'hi', true);
+  assert.notStrictEqual(peerStillUnlocked, false, 'picking an arbiter winner must not lock other agents');
+
   provider.sendInputData = origSendInputData;
   provider.waitForMarkedBlock = origWaitForMarkedBlock;
   provider.withInputSuspended = origWithInputSuspended;
-  provider.cancelArbiter(arbId);
   provider.agentState.antigravity.status = 'idle';
   provider.agentState.claude.status = 'idle';
   provider.agentState.codex.status = 'idle';
@@ -2548,14 +2500,7 @@ async function run() {
     assert.strictEqual((await api.sendToAgent({ agent: 'claude', text: '   ' })).reason, 'empty');
     assert.strictEqual((await api.sendToAgent({ agent: 'claude', text: 'x'.repeat(30001) })).reason, 'too-long');
 
-    api.writerAgent = 'codex';
-    const locked = await api.sendToAgent({ agent: 'claude', text: 'hi' });
-    assert.deepStrictEqual({ ok: locked.ok, reason: locked.reason, writer: locked.writer },
-      { ok: false, reason: 'pair-locked', writer: 'codex' },
-      'the scripted path obeys the Pair Mode lock exactly like the side bar');
-    api.writerAgent = null;
-
-    api.handoff = { phase: 'awaitingAck' };
+    api.handoff = { phase: 'delivering' };
     assert.strictEqual((await api.sendToAgent({ agent: 'claude', text: 'hi' })).reason, 'transaction-in-progress');
     api.handoff = null;
 
@@ -2818,7 +2763,6 @@ async function run() {
 
     // --until blocked is the documented word for needs-input: it must resolve.
     written = '';
-    provider.writerAgent = null; // a Pair Mode lock left in workspaceState by an earlier block
     provider.handleIpcRequest({ action: 'prompt', agent: 'claude', text: 'hi', wait: true, until: 'blocked', timeout: 5000 }, mockSocket);
     await waitForFlush(provider, 'claude');
     provider.setAgentStatus('claude', 'needs-input');
@@ -3371,12 +3315,12 @@ async function run() {
       assert.strictEqual(huge.ok, false);
       assert.strictEqual(huge.reason, 'image-too-large');
 
-      // Pair Mode lock prevents saving/attaching images to a locked agent.
-      imgProvider.writerAgent = 'claude';
-      const lockedImg = await imgProvider.handlePasteImage({ agent: 'claude-2', mime: 'image/png', data: pngBytes.toString('base64') });
-      assert.strictEqual(lockedImg.ok, false);
-      assert.strictEqual(lockedImg.reason, 'pair-locked');
-      imgProvider.writerAgent = null;
+      // An active handoff delivery suspends attaching images until it completes.
+      imgProvider.handoff = { phase: 'delivering' };
+      const suspendedImg = await imgProvider.handlePasteImage({ agent: 'claude-2', mime: 'image/png', data: pngBytes.toString('base64') });
+      assert.strictEqual(suspendedImg.ok, false);
+      assert.strictEqual(suspendedImg.reason, 'handoff');
+      imgProvider.handoff = null;
 
       // Drag-and-drop file URIs (from File Explorer) bracketed-paste cleanly.
       calls.length = 0;
@@ -4006,119 +3950,10 @@ async function run() {
         vscode.window.showInformationMessage = savedInfo;
       }
 
-      // ---- Cloud Handoff ----------------------------------------------------------
-      // duet, dots and muse are handoff peers once the bus is configured. The source
-      // still authors the briefing and the user still reviews it; Send posts one
-      // bus message instead of typing into a pane, and nothing changes hands.
-      const cloudProvider = makeProvider();
-      cloudProvider.agentState.claude.present = true;
-      cloudProvider.agentState.claude.status = 'idle';
-      busSame(cloudProvider.handoffCandidates('claude').slice(-3), ['cloud:duet', 'cloud:dots', 'cloud:muse']);
-      assert.strictEqual(cloudProvider.handoffPeerLabel('cloud:duet'), 'duet (cloud)');
-      assert.strictEqual(cloudProvider.handoffPeerLabel('cloud:nobody'), 'cloud:nobody', 'only the known cloud agents are peers');
-      cloudProvider.prepareHandoff('claude');
-      const cloudId = cloudProvider.handoff.id;
-      await cloudProvider.createHandoff({ id: cloudId, details: '', target: 'cloud:nobody' });
-      assert.strictEqual(cloudProvider.handoff.phase, 'collecting', 'an unknown cloud peer is refused');
-      cloudProvider.waitForHandoffDraft = async () => 'cloud briefing';
-      await cloudProvider.createHandoff({ id: cloudId, details: 'Check the parser', target: 'cloud:dots' });
-      assert.strictEqual(cloudProvider.handoff.phase, 'review', 'a cloud peer needs no running session of its own');
-      assert.strictEqual(cloudProvider.handoff.target, 'cloud:dots');
-      assert.match(deliveredInput(), /dots \(cloud\) is a cloud agent: it cannot see this machine/,
-        'the source is told its reader only sees what is pushed');
-      const cloudText = cloudProvider.handoff.texts.reviewOnly;
-      assert.match(cloudText, /^Handoff from Claude \(local\) to dots \(cloud\)\./);
-      assert.match(cloudText, /cloud briefing[\s\S]*Check the parser[\s\S]*Review only:[\s\S]*close this message with a result/);
-      assert.doesNotMatch(cloudText, /Acknowledgement token|\.claude\//, 'no local acknowledgement or file channel for a cloud agent');
-      assert.strictEqual(typeof lastOfType('handoffDraft').warning, 'string');
-      const longBriefing = cloudProvider.composeHandoffText({
-        ...cloudProvider.handoff, authored: 'x'.repeat(9000),
-        repository: {
-          name: 'r', branch: 'b', head: 'abc',
-          cloud: cloudRepositoryState({
-            branch: 'b', head: 'localhead', upstreamRemote: 'origin', upstreamMerge: 'refs/heads/b',
-            remoteUrl: 'https://h/o/r.git', upstreamSha: 'pushedtip', ahead: '2', dirty: 1,
-          }),
-        },
-      }, 'continue');
-      assert.ok(longBriefing.length < 5000 && /truncated/.test(longBriefing), 'the briefing is cut to fit one bus message');
-      assert.match(longBriefing, /\n- r: h\/o\/r \(remote origin: https:\/\/h\/o\/r\.git\)\n/, 'the repository is named as host/owner/repo');
-      assert.match(longBriefing, /Branch b at pushedtip on origin; 2 newer local commit\(s\) are not pushed and you cannot see them\n- 1 file\(s\) had uncommitted/);
-
-      // ---- What a cloud agent is told it can reach ---------------------------------
-      // Credentials never leave the machine, whatever the remote URL looks like.
-      for (const [given, expected] of [
-        ['https://u:tok@h/o/r.git', 'https://h/o/r.git'],
-        ['https://ghp_token@h/o/r.git', 'https://h/o/r.git'],
-        ['git+https://u:tok@h/o/r', 'git+https://h/o/r'],
-        ['https://u:p@ss@h/o/r', 'https://h/o/r'],
-        ['https://u:p/ss@h/o/r', 'https://h/o/r'],
-        ['https://h/o/r.git?access_token=abc#frag', 'https://h/o/r.git'],
-        ['ssh://git@h:2222/o/r.git', 'ssh://git@h:2222/o/r.git'],
-        ['ssh://u:secret@h/o/r.git', 'ssh://h/o/r.git'],
-        ['git@github.com:o/r.git', 'git@github.com:o/r.git'],
-        ['u:secret@h:o/r.git', 'h:o/r.git'],
-        ['/srv/git/r.git', '/srv/git/r.git'],
-      ]) {
-        assert.strictEqual(safeRemoteUrl(given), expected, given);
-        assert.doesNotMatch(safeRemoteUrl(given), /tok|secret|ghp_|ss@|p@/, `${given} leaks nothing`);
-      }
-      assert.strictEqual(remoteSlug('git@github.com:joor0x/x.git'), 'github.com/joor0x/x');
-      assert.strictEqual(remoteSlug('ssh://git@h:2222/o/r.git'), 'h/o/r');
-      assert.strictEqual(remoteSlug('https://u:tok@h/o/r/'), 'h/o/r');
-      assert.strictEqual(remoteSlug('/srv/git/r.git'), '');
-      // The branch and commit are the ones on the remote.
-      const synced = cloudRepositoryState({
-        branch: 'feat', head: 'h1', upstreamRemote: 'fork', upstreamMerge: 'refs/heads/feature-x',
-        remoteUrl: 'git@h:me/r.git', upstreamSha: 'h0', ahead: '0', dirty: 0,
-      });
-      busSame([synced.pushed, synced.branch, synced.upstream, synced.commit, synced.remoteName, synced.warning],
-        [true, 'feature-x', 'fork/feature-x', 'h1', 'fork', ''], 'a tracking branch with another name on another remote');
-      assert.match(cloudRepositoryLines('r', synced).join('\n'), /^- r: h\/me\/r \(remote fork: git@h:me\/r\.git\)\n- Branch feature-x at h1: pushed, in sync/);
-      const ahead = cloudRepositoryState({ ...synced, upstreamRemote: 'fork', upstreamMerge: 'refs/heads/feature-x', upstreamSha: 'h0', ahead: '3', remoteUrl: 'git@h:me/r.git' });
-      assert.strictEqual(ahead.commit, 'h0', 'with unpushed commits the pushed tip is sent, not a local HEAD');
-      assert.match(ahead.warning, /3 commits are not pushed/);
-      const never = cloudRepositoryState({ branch: 'wip', head: 'h9', remoteUrl: 'https://h/o/r', dirty: 2 });
-      busSame([never.pushed, never.branch, never.commit], [false, '', '']);
-      assert.match(never.warning, /the branch has never been pushed, and 2 files have uncommitted changes/);
-      assert.match(cloudRepositoryLines('r', never).join('\n'), /Branch wip at h9 has never been pushed: you cannot see it\n- 2 file\(s\)/);
-      const local = cloudRepositoryState({ branch: 'wip', head: 'h9', upstreamRemote: '.', upstreamMerge: 'refs/heads/main', upstreamSha: 'h8', remoteUrl: 'https://h/o/r' });
-      assert.strictEqual(local.pushed, false, 'tracking a local branch is not pushed');
-      const gone = cloudRepositoryState({ branch: 'wip', head: 'h9', upstreamRemote: 'origin', upstreamMerge: 'refs/heads/wip', upstreamSha: '', remoteUrl: 'https://h/o/r' });
-      assert.strictEqual(gone.pushed, false, 'an upstream deleted on the remote is not pushed');
-      const detached = cloudRepositoryState({ branch: '', head: 'h7', remoteUrl: 'https://h/o/r' });
-      assert.match(detached.warning, /HEAD is detached/);
-      assert.match(cloudRepositoryLines('r', detached).join('\n'), /Detached HEAD at h7/);
-      assert.match(cloudRepositoryState({ branch: 'main', head: 'h' }).warning, /no "origin" remote/);
-      assert.match(cloudRepositoryLines('r', cloudRepositoryState({ branch: 'main', head: 'h' }))[0], /^- r \(no remote\)$/);
-
-      const cloudPosts = [];
-      setBusFetch(async (url, init) => {
-        cloudPosts.push({ url, body: JSON.parse(init.body) });
-        return { ok: true, status: 200, json: async () => ({ id: 'h1' }) };
-      });
-      const cloudConfirm = { id: cloudId, source: 'claude', target: 'cloud:dots', mode: 'reviewOnly' };
-      await cloudProvider.confirmHandoff({ ...cloudConfirm, text: 'y'.repeat(9000) });
-      assert.strictEqual(lastOfType('handoffResult').ok, false, 'a message the bus would refuse is stopped before it is sent');
-      assert.strictEqual(cloudProvider.handoff.phase, 'review');
-      assert.strictEqual(cloudPosts.length, 0);
-      await cloudProvider.confirmHandoff({ ...cloudConfirm, text: 'edited\nbriefing' });
-      assert.strictEqual(lastOfType('handoffResult').ok, true);
-      assert.strictEqual(cloudProvider.handoff, null, 'the transaction ends at the send: there is no acknowledgement to wait for');
-      assert.strictEqual(cloudProvider.writerAgent || null, null, 'ownership does not move to an agent that cannot type here');
-      assert.strictEqual(cloudPosts.length, 1);
-      const cloudPost = cloudPosts[0].body;
-      assert.strictEqual(cloudPosts[0].url, 'https://bus.example.com/outbox');
-      assert.strictEqual(cloudPost.target, 'dots');
-      assert.match(cloudPost.summary, /^Handoff from Claude \(.*\): review only\. Check the parser$/);
-      assert.strictEqual(cloudPost.payload.body, 'edited\nbriefing', 'what the user reviewed is what travels');
-      assert.strictEqual(cloudPost.payload.mode, 'reviewOnly');
-      // The test harness's git answers nothing: no remote, no branch, nothing pushed.
-      busSame([cloudPost.payload.pushed, 'branch' in cloudPost.payload, 'commit' in cloudPost.payload, 'remote' in cloudPost.payload],
-        [false, false, false, false], 'no branch or commit is claimed that the reader could not fetch');
-      busSame(cloudPost.payload.origin, { session: await cloudProvider.sessionNameForInstance('claude') },
-        'the answer is routed back to the source session');
-      busSame(busSentList(cloudProvider).filter((e) => e.id === 'h1').map((e) => [e.target, e.agent]), [['dots', 'claude']]);
+      // Local handoff candidates never include cloud agents (cloud messaging uses agent-bus directly).
+      const localOnlyProvider = makeProvider();
+      assert.ok(localOnlyProvider.handoffCandidates('claude').every((id) => !String(id).startsWith('cloud:')),
+        'handoff targets stay local even when agent-bus is configured');
 
       const busPkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
       assert.deepStrictEqual(busPkg.contributes.configuration.properties['claudeTmux.busDeliverReplies'].enum, ['manual', 'notify', 'auto']);

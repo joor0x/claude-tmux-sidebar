@@ -1,4 +1,4 @@
-// The prompts Pair Mode sends, and parsing the marked block an agent answers with.
+// The prompts Handoff sends, and parsing the marked block an agent answers with.
 
 const { cfg } = require('./config');
 const { agentSpec } = require('./agents');
@@ -70,32 +70,4 @@ function sourceHandoffPrompt(source, target, id, details = '', sourceLabel = '',
   ].join('\n');
 }
 
-// Reverse leg after a review-mode handoff: the reviewer reports structured
-// findings back to the original author under the same transaction machinery.
-function findingsPrompt(source, target, id, details = '', sourceLabel = '', targetLabel = '') {
-  const userDetails = String(details || '');
-  const srcName = sourceLabel || agentSpec(source)?.label || source;
-  const dstName = targetLabel || agentSpec(target)?.label || target;
-  return [
-    `Report your review findings from ${srcName} back to ${dstName}, who authored the work you just reviewed.`,
-    'Do not start new implementation work. Report only findings you actually verified, with concrete evidence.',
-    ...(userDetails.trim() ? [
-      '',
-      'The user supplied these additional details:',
-      '<USER_HANDOFF_DETAILS>',
-      userDetails,
-      '</USER_HANDOFF_DETAILS>',
-    ] : []),
-    '',
-    'Include these concise sections:',
-    '- Verdict (one sentence)',
-    '- Confirmed issues: file:line, severity, what breaks, suggested fix',
-    '- Checked and found sound',
-    '- Not verified / out of scope',
-    '- Recommended next action for the author',
-    '',
-    ...handoffReturnInstructions(id, 'draft'),
-  ].join('\n');
-}
-
-module.exports = { extractMarkedBlock, sourceHandoffPrompt, findingsPrompt };
+module.exports = { extractMarkedBlock, sourceHandoffPrompt };

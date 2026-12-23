@@ -72,12 +72,8 @@ module.exports = {
       order,
       agents,
       activeAgent: this.activeAgent,
-      writerAgent: this.writerAgent,
       handoffPhase: this.handoff?.phase || null,
       hasWorkspace: !!workspaceFolder(),
-      handBack: !!(this.lastCompletedHandoff && !this.handoff
-        && this.agentState[this.lastCompletedHandoff.source]?.present
-        && this.agentState[this.lastCompletedHandoff.target]?.present),
       arbiterPhase: this.arbiter?.phase || null,
       arbiterParticipants: Array.isArray(this.arbiter?.participants) ? this.arbiter.participants : [],
       tabSubtitles: cfg().get('tabSubtitles') === true,
