@@ -16,7 +16,7 @@ function extractMarkedBlock(value, prefix, id) {
 }
 
 // Where the source agent should put its authored block: through the
-// .claude/agentmux file channel when enabled (no capture-window limits), with
+// .claude/tmux-agents file channel when enabled (no capture-window limits), with
 // the pane-marker block as the universal fallback. Marker strings are always
 // described indirectly so the echoed prompt can never satisfy the matcher.
 function handoffReturnInstructions(id, kind = 'draft') {
@@ -24,7 +24,7 @@ function handoffReturnInstructions(id, kind = 'draft') {
   const lines = [];
   if (cfg().get('fileChannel') !== false) {
     lines.push(
-      `Write the complete output to the workspace file .claude/agentmux/${fileName} (create the directories if needed).`,
+      `Write the complete output to the workspace file .claude/tmux-agents/${fileName} (create the directories if needed).`,
       'The very last line of that file must be the end marker described below; do not add anything after it.',
       'If you cannot write files, instead print the output in your reply as one delimited block using both markers.'
     );

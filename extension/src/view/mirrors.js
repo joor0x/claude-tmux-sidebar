@@ -1,6 +1,6 @@
 'use strict';
 
-// ClaudeTmuxView methods:
+// TmuxAgentsView methods:
 // free mode: mirrored tmux sessions, custom agents and agents in other workspaces.
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 
@@ -23,15 +23,15 @@ const {
 // pane fields against each session's active pane. Read-only by construction:
 // nothing here ever captures, types into or manages a foreign session.
 const OTHER_AGENTS_FORMAT = [
-  '#{session_name}', '#{session_path}', '#{pane_current_command}', '#{@agentmux_agent_type}',
-  '#{@agentmux_state}', '#{@agentmux_tool}', '#{@agentmux_label}', '#{@agentmux_root}', '#{pane_title}',
+  '#{session_name}', '#{session_path}', '#{pane_current_command}', '#{@tmux_agents_agent_type}',
+  '#{@tmux_agents_state}', '#{@tmux_agents_tool}', '#{@tmux_agents_label}', '#{@tmux_agents_root}', '#{pane_title}',
 ].join('\t');
 
 module.exports = {
   // ---- free mode ---------------------------------------------------------------
   // Point a tab at a tmux session you already have. This is the whole reason
   // free mode exists: a new agent (or any long-running tmux) becomes usable in
-  // the side bar by editing settings, never by shipping a new AgentMux.
+  // the side bar by editing settings, never by shipping a new TmuxAgents.
   async addTmuxSession() {
     const listed = await tmux(['list-sessions', '-F',
       '#{session_name}\t#{session_path}\t#{session_windows}\t#{?session_attached,attached,detached}']);
@@ -39,7 +39,7 @@ module.exports = {
       vscode.window.showInformationMessage('No tmux server is running — start a session first.');
       return;
     }
-    // Sessions AgentMux already drives (managed or mirrored) are not offered.
+    // Sessions TmuxAgents already drives (managed or mirrored) are not offered.
     const taken = new Set();
     for (const agent of this.instanceIds()) {
       const name = await this.sessionNameForInstance(agent);
@@ -50,7 +50,7 @@ module.exports = {
       if (!line.trim()) continue;
       const [name, sessionPath = '', windows = '', attached = ''] = line.split('\t');
       if (!name || taken.has(name)) continue;
-      if (name.startsWith('_agentmux_ctl_')) continue; // our own control client
+      if (name.startsWith('_tmux_agents_ctl_')) continue; // our own control client
       if (!validSessionName(name)) continue;
       items.push({
         label: name,
@@ -60,7 +60,7 @@ module.exports = {
       });
     }
     if (!items.length) {
-      vscode.window.showInformationMessage('Every running tmux session is already shown in AgentMux.');
+      vscode.window.showInformationMessage('Every running tmux session is already shown in TmuxAgents.');
       return;
     }
     const picked = await vscode.window.showQuickPick(items, {
@@ -93,7 +93,7 @@ module.exports = {
 
   // ---- agents in other workspaces ------------------------------------------------
   // `force` is for addressing: whether cross-workspace messaging is allowed is
-  // claudeTmux.crossWorkspace's call, not the footer counter's.
+  // tmuxAgents.crossWorkspace's call, not the footer counter's.
   async listOtherAgents(force = false) {
     if (!force && cfg().get('otherWorkspaces') === false) return [];
     const listed = await tmux(['list-sessions', '-F', OTHER_AGENTS_FORMAT], TMUX_PROBE_TIMEOUT_MS);
@@ -121,7 +121,7 @@ module.exports = {
     const others = await this.listOtherAgents();
     if (!others.length) {
       vscode.window.showInformationMessage(cfg().get('otherWorkspaces') === false
-        ? 'Agents in other workspaces are turned off (claudeTmux.otherWorkspaces).'
+        ? 'Agents in other workspaces are turned off (tmuxAgents.otherWorkspaces).'
         : 'No agents are running in other workspaces on this tmux server.');
       return;
     }
@@ -179,7 +179,7 @@ module.exports = {
       return this.killHostSessions([{
         session: row.session,
         project: row.project,
-        isAgentMux: true,
+        isTmuxAgents: true,
         attached: false,
         status: row.status,
       }]);
@@ -228,7 +228,7 @@ module.exports = {
     if (picked.bulk === 'cleanup') {
       const candidates = rows.filter((r) => r.cleanupCandidate);
       return this.killHostSessionsPick(candidates, instanceBySession, {
-        placeHolder: 'Select exited / orphaned AgentMux sessions to kill',
+        placeHolder: 'Select exited / orphaned TmuxAgents sessions to kill',
         preselect: true,
       });
     }
@@ -261,7 +261,7 @@ module.exports = {
       statusText,
       row.subdir ? `in ${row.subdir}` : '',
       row.attached ? 'attached' : '',
-      !row.isAgentMux ? 'external' : '',
+      !row.isTmuxAgents ? 'external' : '',
     ].filter(Boolean);
     const detailParts = [
       row.path || '(no folder)',
@@ -284,7 +284,7 @@ module.exports = {
     const cleanupCandidates = rows.filter((r) => r.cleanupCandidate);
     if (cleanupCandidates.length) {
       items.push({
-        label: `$(clear-all) Clean up ${cleanupCandidates.length} exited / orphaned AgentMux session(s)…`,
+        label: `$(clear-all) Clean up ${cleanupCandidates.length} exited / orphaned TmuxAgents session(s)…`,
         description: 'review and kill detached leftover sessions across this host',
         bulk: 'cleanup',
       });
@@ -317,7 +317,7 @@ module.exports = {
   async hostSessionActions(row, instanceId, instanceBySession) {
     const actions = [];
     if (instanceId && (row.isLiveHere || row.isMirrored)) {
-      actions.push({ label: '$(eye) Switch to tab', description: `focus ${this.instanceLabel(instanceId)} in AgentMux`, action: 'focus' });
+      actions.push({ label: '$(eye) Switch to tab', description: `focus ${this.instanceLabel(instanceId)} in TmuxAgents`, action: 'focus' });
     }
     if (!row.isLiveHere && !row.isMirrored && !row.isControlStale && validSessionName(row.session)) {
       actions.push({ label: '$(mirror) Mirror in this side bar', description: 'free mode — never restarted or cleaned up from here', action: 'mirror' });
@@ -330,8 +330,8 @@ module.exports = {
       label: '$(trash) Kill tmux session',
       description: row.attached
         ? 'currently attached — stops everything in this session'
-        : !row.isAgentMux
-          ? 'external session (not created by AgentMux)'
+        : !row.isTmuxAgents
+          ? 'external session (not created by TmuxAgents)'
           : row.status === 'exited' || row.pathMissing || row.isControlStale
             ? 'leftover / inactive session'
             : 'stops whatever is running in this session',
@@ -342,7 +342,7 @@ module.exports = {
     });
     if (!picked) return;
     if (picked.action === 'focus' && instanceId) {
-      await vscode.commands.executeCommand('claudeTmux.view.focus');
+      await vscode.commands.executeCommand('tmuxAgents.view.focus');
       this.switchAgent(instanceId);
       return;
     }
@@ -385,7 +385,7 @@ module.exports = {
       ? names.join(', ')
       : `${names.slice(0, 6).join(', ')} (+${names.length - 6} more)`;
     const notes = [];
-    if (rows.some((r) => !r.isAgentMux)) notes.push('Includes session(s) not created by AgentMux.');
+    if (rows.some((r) => !r.isTmuxAgents)) notes.push('Includes session(s) not created by TmuxAgents.');
     if (rows.some((r) => r.attached)) notes.push('Includes currently attached session(s).');
     const detail = [preview, ...notes].join('\n');
     const message = rows.length === 1
@@ -423,13 +423,13 @@ module.exports = {
     return killed;
   },
 
-  // `tmux set-option @agentmux_adopt 1` on a session is a request for a mirror
+  // `tmux set-option @tmux_agents_adopt 1` on a session is a request for a mirror
   // tab — the CLI-side way to do what "Mirror a tmux session…" does from the
   // + menu. Anything but 1/on is taken as the tab label. The flag is consumed
   // after adopting so a second window cannot pick the same session up: a
   // mirror belongs to the window that claimed it (same store the picker uses).
   async adoptFlaggedSessions() {
-    const listed = await tmux(['list-sessions', '-F', '#{session_name}\t#{@agentmux_adopt}'], TMUX_PROBE_TIMEOUT_MS);
+    const listed = await tmux(['list-sessions', '-F', '#{session_name}\t#{@tmux_agents_adopt}'], TMUX_PROBE_TIMEOUT_MS);
     if (!listed.ok || !listed.out.trim()) return;
     const driven = mirroredSessionNames();
     for (const e of mirroredAgentEntries()) if (e.session) driven.add(e.session);
@@ -448,7 +448,7 @@ module.exports = {
       const mirrors = [...mirroredAgentEntries(), { id: freeAgentId(name, existing), label, session: name }];
       await writeMirrorStore(mirrors);
       adopted.push(label);
-      tmux(['set-option', '-u', '-t', name, '@agentmux_adopt']).catch(() => {});
+      tmux(['set-option', '-u', '-t', name, '@tmux_agents_adopt']).catch(() => {});
     }
     if (adopted.length) {
       this.eventLog.append({ type: 'session', agent: 'tmux', action: 'adopted' });
@@ -479,7 +479,7 @@ module.exports = {
     ]) {
       if (!Array.isArray(value) || !value.length) continue;
       const conf = target === vscode.ConfigurationTarget.WorkspaceFolder && folderUri
-        ? vscode.workspace.getConfiguration('claudeTmux', folderUri) : cfg();
+        ? vscode.workspace.getConfiguration('tmuxAgents', folderUri) : cfg();
       buckets.push({
         scope, value,
         write: (next) => conf.update('customAgents', next, target),

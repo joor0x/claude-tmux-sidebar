@@ -7,7 +7,7 @@ const vm = require('vm');
 const root = path.resolve(__dirname, '..');
 // The machine running the tests may have agent-bus configured: nothing here
 // may read that configuration, let alone reach that bus.
-process.env.XDG_CONFIG_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-xdg-'));
+process.env.XDG_CONFIG_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-xdg-'));
 delete process.env.AGENT_BUS_URL;
 delete process.env.AGENT_BUS_TOKEN;
 const workspace = root;
@@ -114,7 +114,7 @@ function execFile(command, args, options, callback) {
   if (trackNewSessions) {
     const bare = (target) => String(target || '').replace(/^=|:$/g, '');
     if (args[0] === 'new-session') {
-      const stamp = args.indexOf('@agentmux_root');
+      const stamp = args.indexOf('@tmux_agents_root');
       const name = args[args.indexOf('-s') + 1];
       subSessions.set(name, {
         path: args[args.indexOf('-c') + 1],
@@ -138,7 +138,7 @@ function execFile(command, args, options, callback) {
       const lines = [...subSessions].map(([name, session]) => format.replace(/#\{([^}]+)\}/g, (_, key) => (
         key === 'session_name' ? name
           : key === 'session_path' ? session.path
-          : key === '@agentmux_root' ? session.root
+          : key === '@tmux_agents_root' ? session.root
           : session.options[key] || ''
       )));
       return callback(null, lines.join('\n') + (lines.length ? '\n' : ''), '');
@@ -150,7 +150,7 @@ function execFile(command, args, options, callback) {
   if (args[0] === 'display-message' && callerSession && args.at(-1) === '#{session_name}') {
     return callback(null, callerSession + '\n', '');
   }
-  if (args[0] === 'display-message' && foreignStates && args.some((a) => a.includes('#{pane_current_command}\t#{@agentmux_state}'))) {
+  if (args[0] === 'display-message' && foreignStates && args.some((a) => a.includes('#{pane_current_command}\t#{@tmux_agents_state}'))) {
     return callback(null, (foreignStates.length > 1 ? foreignStates.shift() : foreignStates[0]) + '\n', '');
   }
   if (args[0] === 'display-message') {
@@ -158,7 +158,7 @@ function execFile(command, args, options, callback) {
     // Sessions the fake server was asked to create in a subfolder answer with
     // the path and workspace stamp they were created with.
     const sub = subSessions.get(String(args[args.indexOf('-t') + 1] || '').replace(/^=|:$/g, ''));
-    if (format === '#{session_path}\t#{@agentmux_root}') {
+    if (format === '#{session_path}\t#{@tmux_agents_root}') {
       if (sub) return callback(null, `${sub.path}\t${sub.root}\n`, '');
       const target = args[args.indexOf('-t') + 1] || '';
       // Sessions named *_other belong to a different project, so ownership
@@ -167,12 +167,12 @@ function execFile(command, args, options, callback) {
       // tmux 3.4 answers a MISSING '=name:' target with exit 0 and an empty
       // line instead of an error, which is what *_missing reproduces here.
       // A *_legacy session exists ONLY under its path-hashed name, the way an
-      // older AgentMux would have created it.
+      // older TmuxAgents would have created it.
       if (target.includes('_legacy')) return callback(null, /-[0-9a-f]{8}:?$/.test(target) ? workspace + '\n' : '\n', '');
       if (target.includes('_missing')) return callback(null, '\n', '');
       return callback(null, workspace + '\n', '');
     }
-    if (format.includes('@claude_tmux_agent')) {
+    if (format.includes('@tmux_agents_agent')) {
       if (sub) {
         return callback(null, `${sub.path}\t${sub.agent}\t1\t${sub.agent}\t1700000000\tgen-a\t\t\t\t4242\t999\t0\t\t${sub.root}\t\n`, '');
       }
@@ -199,7 +199,7 @@ function execFile(command, args, options, callback) {
     // The adopt probe asks for a different format than the cleanup/mirror
     // listing; answering it with the other format's columns would feed paths
     // into the flag field.
-    if (args.some((a) => a.includes('@agentmux_adopt'))) {
+    if (args.some((a) => a.includes('@tmux_agents_adopt'))) {
       return callback(null, adoptListOutput || '', '');
     }
     // Machine-wide host session manager listing.
@@ -340,7 +340,7 @@ for (const [file, mod] of loadedModules) {
 // Source-level assertions read the extension as one text, as when it was one file.
 const source = [...loadedModules.keys()].map((file) => fs.readFileSync(file, 'utf8')).join('\n');
 const {
-  ClaudeTmuxView, sessionName, accentChannels, derivedAccent, derivedMark, paneIdentity,
+  TmuxAgentsView, sessionName, accentChannels, derivedAccent, derivedMark, paneIdentity,
   identityMatches, STATE_HOOK_SCRIPT, setStateHookDir, codexHookArgs, tomlString, listPiSessions,
   piSessionDir, piExtensionPath, ensurePiExtension, removePiExtension, PI_EXTENSION,
   customAgentSpecs, registerCustomAgents, freeAgentId, mirroredSessionNames, baseSessionName,
@@ -357,14 +357,14 @@ const {
   limitsFromAgy, limitsFromClaudeOauth, agyWindowMinutes, parseAgyConversationsList,
   agyConversationIdForPanePid, resolveAgyPaneTitle, setAgyProcRoot, claudePromptHasDraft,
   idePickerOptions, readIdeLocks, lockCoversPath, lockMatchesFolders, parseOtherAgents,
-  summarizeOtherAgents, parseHostSessions, HOST_SESSIONS_FORMAT, skillPath, agentmuxSkillText,
+  summarizeOtherAgents, parseHostSessions, HOST_SESSIONS_FORMAT, skillPath, tmuxAgentsSkillText,
   ensureSkill, removeSkill, refreshInstalledSkills, SKILL_MARKER,
   invalidateWorkspacePathCache, formatClaudeTranscript, formatCodexTranscript,
   formatPiTranscript, formatTmuxCapture, conversationFileName,
 } = internals;
 
 function makeProvider() {
-  const provider = new ClaudeTmuxView({
+  const provider = new TmuxAgentsView({
     extensionUri: root,
     subscriptions: [],
     workspaceState: {
@@ -435,7 +435,7 @@ async function run() {
   // lifecycle, PermissionRequest included (real approval detection, not a guess
   // at prompt wording). Verified against the CLI, which prints "hook: <Event>"
   // for each one as it runs.
-  const hookDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-hooks-'));
+  const hookDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-hooks-'));
   setStateHookDir(hookDir);
   settings.set('stateHooks', true);
   const hooked = codexLaunchArgs();
@@ -449,7 +449,7 @@ async function run() {
   // -c argument does not obscure it. The script path is shell-quoted INSIDE the
   // TOML string because Codex runs a hook `command` as a shell command line —
   // an unquoted macOS path ("Application Support") would otherwise split.
-  const hookArgs = codexHookArgs('/opt/Application Support/agentmux-state.sh');
+  const hookArgs = codexHookArgs('/opt/Application Support/tmux-agents-state.sh');
   const byEvent = {};
   for (const arg of hookArgs) {
     const m = /^-c '(hooks\.([A-Za-z]+)=.*)'$/s.exec(arg.replace(/'"'"'/g, "'"));
@@ -458,7 +458,7 @@ async function run() {
   }
   assert.strictEqual(
     byEvent.PermissionRequest,
-    `hooks.PermissionRequest=[{matcher="*",hooks=[{type="command",command="'/opt/Application Support/agentmux-state.sh' needs-input"}]}]`,
+    `hooks.PermissionRequest=[{matcher="*",hooks=[{type="command",command="'/opt/Application Support/tmux-agents-state.sh' needs-input"}]}]`,
     'PermissionRequest stamps needs-input, with a path safe to hand to a shell');
   assert.ok(byEvent.SessionStart.includes('matcher="startup|resume|clear"')
     && byEvent.SessionStart.includes(' register"'),
@@ -466,7 +466,7 @@ async function run() {
   assert.ok(byEvent.Stop.includes(' done"') && !byEvent.Stop.includes('matcher'));
 
   settings.set('codexHooks', false);
-  assert.doesNotMatch(codexLaunchArgs(), /hooks\./, 'claudeTmux.codexHooks=false drops the hook set');
+  assert.doesNotMatch(codexLaunchArgs(), /hooks\./, 'tmuxAgents.codexHooks=false drops the hook set');
   assert.match(codexLaunchArgs(), /notify=/, '…but notify still reports done');
   settings.set('codexHooks', true);
 
@@ -487,7 +487,7 @@ async function run() {
   assert.match(STATE_HOOK_SCRIPT, /"session_id"/, 'the conversation id is captured for exact resume');
   assert.match(STATE_HOOK_SCRIPT, /if \[ "\$state" != "register" \]/,
     'register records identity without claiming a state');
-  assert.strictEqual(fs.readFileSync(path.join(hookDir, 'agentmux-state.sh'), 'utf8'), STATE_HOOK_SCRIPT,
+  assert.strictEqual(fs.readFileSync(path.join(hookDir, 'tmux-agents-state.sh'), 'utf8'), STATE_HOOK_SCRIPT,
     'the shared script is materialized before it is referenced');
   // A path with a quote must not break out of the TOML string it travels in.
   assert.strictEqual(tomlString('a"b\\c'), '"a\\"b\\\\c"');
@@ -500,7 +500,7 @@ async function run() {
   await provider.runAgentCommand('codex', 'codex_claude-tmux-sidebar', 'codex');
   await provider.runAgentCommand('codex', 'codex_claude-tmux-sidebar', 'codex');
   const generations = calls
-    .filter((call) => call.args.includes('@claude_tmux_generation'))
+    .filter((call) => call.args.includes('@tmux_agents_generation'))
     .map((call) => call.args.at(-1));
   assert.strictEqual(new Set(generations).size, 2, 'each managed agent launch must receive a new generation identity');
   calls.length = 0;
@@ -716,7 +716,7 @@ async function run() {
   calls.length = 0;
   await provider.pollPresence(true);
   assert.strictEqual(
-    calls.filter((call) => call.args[0] === 'display-message' && call.args.at(-1).includes('@claude_tmux_agent')).length,
+    calls.filter((call) => call.args[0] === 'display-message' && call.args.at(-1).includes('@tmux_agents_agent')).length,
     AGENT_IDS.length,
     'warm presence polling should verify each agent with one tmux process'
   );
@@ -873,22 +873,22 @@ async function run() {
 
   // ---- prompt recall reconstruction ---------------------------------------------
   settings.set('promptHistory', true);
-  state.delete('claudeTmux.promptHistory');
+  state.delete('tmuxAgents.promptHistory');
   provider.agentState.codex.promptLine = '';
   provider.recordPromptInput('codex', 'fix the bug');
   provider.recordPromptInput('codex', '\x7f\x7f\x7fissue\r');
-  assert.strictEqual(JSON.stringify(state.get('claudeTmux.promptHistory')), '["fix the issue"]', 'submitted lines must be reconstructed byte-for-byte');
+  assert.strictEqual(JSON.stringify(state.get('tmuxAgents.promptHistory')), '["fix the issue"]', 'submitted lines must be reconstructed byte-for-byte');
   provider.recordPromptInput('codex', 'abc\x1b[A');
   assert.strictEqual(provider.agentState.codex.promptLine, null, 'escape sequences must bail reconstruction, not guess');
   settings.set('promptHistory', false);
 
-  // ---- .claude/agentmux file channel ---------------------------------------------
-  const channelWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-test-'));
+  // ---- .claude/tmux-agents file channel ---------------------------------------------
+  const channelWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-test-'));
   vscode.workspace.workspaceFolders[0].uri.fsPath = channelWorkspace;
   settings.set('fileChannel', true);
   const channelProvider = makeProvider();
   const draftPath = channelProvider.channelFile('draft-tx1.md');
-  assert.ok(draftPath.includes(path.join('.claude', 'agentmux')), 'agents communicate only through .claude');
+  assert.ok(draftPath.includes(path.join('.claude', 'tmux-agents')), 'agents communicate only through .claude');
   fs.mkdirSync(path.dirname(draftPath), { recursive: true });
   fs.writeFileSync(draftPath, 'HANDOFF_BEGIN:tx1\nfile-authored briefing\nHANDOFF_END:tx1\n');
   const fileBlock = await channelProvider.waitForMarkedBlock({
@@ -910,14 +910,14 @@ async function run() {
 
   // ---- channel-aware prompts -------------------------------------------------------
   settings.set('fileChannel', true);
-  assert.match(sourceHandoffPrompt('claude', 'codex', 'tx9'), /\.claude\/agentmux\/draft-tx9\.md/);
+  assert.match(sourceHandoffPrompt('claude', 'codex', 'tx9'), /\.claude\/tmux-agents\/draft-tx9\.md/);
   assert.ok(!sourceHandoffPrompt('claude', 'codex', 'tx9').includes('HANDOFF_BEGIN:tx9'), 'the echoed prompt must never contain a complete marker');
   settings.set('fileChannel', false);
-  assert.doesNotMatch(sourceHandoffPrompt('claude', 'codex', 'tx9'), /agentmux/);
-  assert.match(CODEX_CLAUDE_RULES, /Skip the \.claude\/agentmux directory/);
+  assert.doesNotMatch(sourceHandoffPrompt('claude', 'codex', 'tx9'), /tmux-agents/);
+  assert.match(CODEX_CLAUDE_RULES, /Skip the \.claude\/tmux-agents directory/);
 
   // ---- codex rollout listing ---------------------------------------------------------
-  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-home-'));
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-home-'));
   const dayDir = path.join(fakeHome, '.codex', 'sessions', '2026', '07', '16');
   fs.mkdirSync(dayDir, { recursive: true });
   fs.writeFileSync(path.join(dayDir, 'rollout-abc.jsonl'),
@@ -972,7 +972,7 @@ async function run() {
   fs.rmSync(fakeHome, { recursive: true, force: true });
 
   // ---- claude transcript listing (chunked reads) ---------------------------------------
-  const claudeProjectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-claude-'));
+  const claudeProjectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-claude-'));
   const fillerLine = JSON.stringify({ type: 'assistant', message: { content: 'x'.repeat(400) }, timestamp: '2026-01-01T00:00:00Z' });
   fs.writeFileSync(path.join(claudeProjectDir, 'sess-1.jsonl'),
     JSON.stringify({ type: 'user', message: { content: 'first user prompt here' }, timestamp: '2026-01-01T00:00:00Z' }) + '\n'
@@ -1075,7 +1075,7 @@ async function run() {
   // ---- pane identity: the command names an interpreter, not an agent --------------------
   // 'node' was a Claude alias until 0.13.0, which made every Node process in
   // the workspace read as Claude — `npm run dev` would have become an agent tab
-  // AgentMux types into. An interpreter is now unidentified unless the pane
+  // TmuxAgents types into. An interpreter is now unidentified unless the pane
   // TITLE, which a TUI sets deliberately, resolves it.
   assert.ok(!paneLooksLikeAgent('claude', 'node'),
     'a bare node process is no longer claimed as Claude');
@@ -1095,7 +1095,7 @@ async function run() {
   // hostname, so neither signal identifies it. Claiming `python` anyway would
   // hand every Python process an agent tab.
   assert.ok(!paneLooksLikeAgent('hermes', 'python', 'oracle'),
-    'Hermes started outside AgentMux is still not adopted, by design');
+    'Hermes started outside TmuxAgents is still not adopted, by design');
 
   // A title-derived identity has to be sticky: Claude rewrites that title with
   // the conversation summary, and re-deriving it every poll would make an
@@ -1143,7 +1143,7 @@ async function run() {
   agentInfoOutput = paneInfo('claude', 'Claude Code', '4242', '1000');
   assert.strictEqual(identityMatches(await agentSessionInfo('claude', 'pinned_pane'), pinned), false,
     'a tmux server restart must never let a briefing land in a look-alike pane');
-  // A transaction pinned by an older AgentMux recorded only created+generation.
+  // A transaction pinned by an older TmuxAgents recorded only created+generation.
   const legacyPin = { targetCreated: '1700000000', targetGeneration: 'gen-a' };
   assert.strictEqual(identityMatches(await agentSessionInfo('claude', 'pinned_pane'), legacyPin), true,
     'a pre-0.13.0 pin is still honoured on the pair it actually recorded');
@@ -1207,7 +1207,7 @@ async function run() {
   messages.length = 0;
   provider.prepareArbiter();
   assert.strictEqual(provider.arbiter.participants.join(','), AGENT_IDS.join(','), 'every idle running agent is selected by default');
-  assert.strictEqual(provider.arbiter.timeoutSeconds, 240, 'arbiter reads default timeout from claudeTmux.arbiterTimeoutSeconds');
+  assert.strictEqual(provider.arbiter.timeoutSeconds, 240, 'arbiter reads default timeout from tmuxAgents.arbiterTimeoutSeconds');
   const promptMsg = messages.at(-1);
   assert.strictEqual(promptMsg.type, 'arbiterPrompt');
   assert.strictEqual(promptMsg.timeoutSeconds, 240);
@@ -1623,10 +1623,10 @@ async function run() {
   assert.strictEqual(provider.agentState.claude.lastTool, 'Bash');
 
   // ---- OpenCode plugin integration -----------------------------------------------------
-  assert.match(OPENCODE_PLUGIN, /AGENTMUX/, 'the plugin is inert unless AgentMux launched the pane');
+  assert.match(OPENCODE_PLUGIN, /TMUX_AGENTS/, 'the plugin is inert unless TmuxAgents launched the pane');
   assert.match(OPENCODE_PLUGIN, /session\.idle/);
   assert.match(OPENCODE_PLUGIN, /permission\.asked/);
-  assert.match(OPENCODE_PLUGIN, /@agentmux_session_id/, 'session identity is captured for exact resume');
+  assert.match(OPENCODE_PLUGIN, /@tmux_agents_session_id/, 'session identity is captured for exact resume');
 
   // Run the real plugin source against an event sequence. opencode runs
   // subagents as CHILD sessions with their own idle events, so the aggregate is
@@ -1635,7 +1635,7 @@ async function run() {
     const pluginCalls = [];
     const pluginSandbox = {
       module: { exports: {} },
-      process: { env: { TMUX_PANE: '%7', AGENTMUX: '1' } },
+      process: { env: { TMUX_PANE: '%7', TMUX_AGENTS: '1' } },
       __exec: (cmd, args, cb) => { pluginCalls.push(args); cb(); },
       console,
       setTimeout,
@@ -1643,18 +1643,18 @@ async function run() {
     pluginSandbox.exports = pluginSandbox.module.exports;
     const pluginSource = OPENCODE_PLUGIN
       .replace("await import('node:child_process')", '({ execFile: __exec })')
-      .replace('export const AgentMuxState', 'const AgentMuxState')
-      + '\nmodule.exports = { AgentMuxState };';
-    vm.runInNewContext(pluginSource, pluginSandbox, { filename: 'agentmux-state.js' });
-    const plugin = await pluginSandbox.module.exports.AgentMuxState();
+      .replace('export const TmuxAgentsState', 'const TmuxAgentsState')
+      + '\nmodule.exports = { TmuxAgentsState };';
+    vm.runInNewContext(pluginSource, pluginSandbox, { filename: 'tmux-agents-state.js' });
+    const plugin = await pluginSandbox.module.exports.TmuxAgentsState();
     const fire = async (type, properties) => { await plugin.event({ event: { type, properties } }); };
     const stamped = () => pluginCalls
-      .filter((a) => a[4] === '@agentmux_state')
+      .filter((a) => a[4] === '@tmux_agents_state')
       .map((a) => a[5]);
     const optionFor = (name) => (pluginCalls.filter((a) => a[4] === name).at(-1) || [])[5];
 
     await fire('session.created', { sessionID: 'parent' });
-    assert.strictEqual(optionFor('@agentmux_session_id'), 'parent', 'the session id is recorded on creation');
+    assert.strictEqual(optionFor('@tmux_agents_session_id'), 'parent', 'the session id is recorded on creation');
 
     await fire('message.updated', { sessionID: 'parent', info: { role: 'user' } });
     assert.strictEqual(stamped().at(-1), 'working');
@@ -1675,11 +1675,11 @@ async function run() {
     assert.strictEqual(stamped().at(-1), 'working', 'a new user message re-arms the session');
 
     await fire('tool.execute.before', { sessionID: 'parent', tool: 'bash' });
-    assert.strictEqual(optionFor('@agentmux_tool'), 'bash', 'the running tool is reported');
+    assert.strictEqual(optionFor('@tmux_agents_tool'), 'bash', 'the running tool is reported');
 
     await fire('permission.asked', { sessionID: 'parent' });
     assert.strictEqual(stamped().at(-1), 'needs-input');
-    assert.strictEqual(optionFor('@agentmux_tool'), '', 'the tool chip clears when work stops');
+    assert.strictEqual(optionFor('@tmux_agents_tool'), '', 'the tool chip clears when work stops');
     await fire('question.replied', { sessionID: 'parent' });
     assert.strictEqual(stamped().at(-1), 'working');
 
@@ -1690,7 +1690,7 @@ async function run() {
     await fire('session.deleted', { info: { id: 'parent' } });
     assert.strictEqual(stamped().at(-1), 'done', 'deleting the last live session settles the pane');
   }
-  const fakeConfig = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-cfg-'));
+  const fakeConfig = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-cfg-'));
   const priorXdg = process.env.XDG_CONFIG_HOME;
   process.env.XDG_CONFIG_HOME = fakeConfig;
   settings.set('stateHooks', true);
@@ -1708,11 +1708,11 @@ async function run() {
     fs.rmSync(fakeConfig, { recursive: true, force: true });
   }
 
-  // Every launch marks its pane as AgentMux-owned, which is what the plugin checks.
+  // Every launch marks its pane as TmuxAgents-owned, which is what the plugin checks.
   calls.length = 0;
   await provider.runAgentCommand('opencode', 'tmux_opencode_x', 'opencode --auto');
   const launchKeys = calls.find((call) => call.args[0] === 'send-keys' && call.args.includes('Enter'));
-  assert.match(launchKeys.args[3], /^AGENTMUX=1 opencode --auto;/, 'the launch command carries the ownership guard');
+  assert.match(launchKeys.args[3], /^TMUX_AGENTS=1 opencode --auto;/, 'the launch command carries the ownership guard');
 
   // ---- leftover session cleanup ---------------------------------------------------------
   // Cleanup must NEVER reach outside the open project: another window may be
@@ -1720,7 +1720,7 @@ async function run() {
   sessionListOutput = [
     `tmux_claude_other\t/tmp/another-project\t1700000000\t0\t1`,     // another project
     `tmux_claude_gone\t/tmp/deleted-project\t1700000000\t0\t1`,      // another project, folder gone
-    `_agentmux_ctl_9999\t/\t1700000000\t1\t1`,                       // control client, not this project
+    `_tmux_agents_ctl_9999\t/\t1700000000\t1\t1`,                       // control client, not this project
     `my-own-work\t${workspace}\t1700000000\t0\t3`,                   // here, but not ours
     `tmux_claude_claude-tmux-sidebar\t${workspace}\t1700000000\t1\t1`,
     `tmux_claude-tmux-sidebar\t${workspace}\t1700000000\t0\t1`,      // pre-0.10.2 prefix, same project
@@ -1731,11 +1731,11 @@ async function run() {
   await provider.cleanupSessions();
   const offered = (quickPickItems || []).map((item) => item.session).sort();
   assert.strictEqual(offered.join(','), 'tmux_claude-tmux-sidebar,tmux_claude_claude-tmux-sidebar',
-    'only this project\'s AgentMux sessions may ever be offered');
-  for (const forbidden of ['tmux_claude_other', 'tmux_claude_gone', '_agentmux_ctl_9999']) {
+    'only this project\'s TmuxAgents sessions may ever be offered');
+  for (const forbidden of ['tmux_claude_other', 'tmux_claude_gone', '_tmux_agents_ctl_9999']) {
     assert.ok(!offered.includes(forbidden), `${forbidden} belongs to another project and must never be listed`);
   }
-  assert.ok(!offered.includes('my-own-work'), 'a session AgentMux did not create is never offered');
+  assert.ok(!offered.includes('my-own-work'), 'a session TmuxAgents did not create is never offered');
   assert.strictEqual((quickPickItems || []).filter((item) => item.picked).length, 0,
     'nothing is pre-selected: every kill in the open project is an explicit choice');
   assert.strictEqual(calls.filter((call) => call.args[0] === 'kill-session').length, 0, 'cancelling kills nothing');
@@ -1856,7 +1856,7 @@ async function run() {
 
   // The resume list is read from pi's own per-directory transcripts. Layout and
   // cwd encoding are the CLI's (verified in its core/session-manager.js).
-  const fakePiDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-pi-'));
+  const fakePiDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-pi-'));
   const priorPiDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = fakePiDir;
   try {
@@ -1894,15 +1894,15 @@ async function run() {
     assert.strictEqual(await AGENTS.pi.deleteConversation('nope', workspace), false, 'an unknown id is a no-op');
 
     // pi discovers extensions from its own config dir; the file is inert unless
-    // AGENTMUX=1, exactly like the OpenCode plugin.
+    // TMUX_AGENTS=1, exactly like the OpenCode plugin.
     settings.set('stateHooks', true);
-    assert.match(PI_EXTENSION, /AGENTMUX/, 'the extension is inert unless AgentMux launched the pane');
+    assert.match(PI_EXTENSION, /TMUX_AGENTS/, 'the extension is inert unless TmuxAgents launched the pane');
     assert.match(PI_EXTENSION, /agent_settled/, 'settled, not agent_end, is what "done" means for pi');
     assert.match(PI_EXTENSION, /ui_prompt_start/, 'blocking prompts report as needs-input');
-    assert.match(PI_EXTENSION, /@agentmux_session_id/, 'session identity is captured for exact resume');
+    assert.match(PI_EXTENSION, /@tmux_agents_session_id/, 'session identity is captured for exact resume');
     assert.strictEqual(ensurePiExtension(), true);
     const piFile = piExtensionPath();
-    assert.strictEqual(piFile, path.join(fakePiDir, 'extensions', 'agentmux-state.ts'),
+    assert.strictEqual(piFile, path.join(fakePiDir, 'extensions', 'tmux-agents-state.ts'),
       'the extension lands in pi\'s auto-discovered extension directory');
     assert.strictEqual(fs.readFileSync(piFile, 'utf8'), PI_EXTENSION);
     assert.strictEqual(removePiExtension(), true);
@@ -1984,9 +1984,9 @@ async function run() {
   await freeProvider.cleanupSessions();
   const freeOffered = (quickPickItems || []).map((item) => item.session);
   assert.ok(!freeOffered.includes('my-build-loop'),
-    'a session AgentMux only mirrors is never a leftover of ours, even inside the project');
+    'a session TmuxAgents only mirrors is never a leftover of ours, even inside the project');
   assert.ok(freeOffered.includes('tmux_aider_claude-tmux-sidebar'),
-    'a custom agent AgentMux does launch is cleaned up like any other');
+    'a custom agent TmuxAgents does launch is cleaned up like any other');
   sessionListOutput = null;
   quickPickItems = null;
 
@@ -2002,7 +2002,7 @@ async function run() {
   assert.ok(!freeProvider.arbiterParticipants().includes('build'),
     'a mirrored session never joins an arbiter round');
   assert.ok(freeProvider.arbiterParticipants().includes('aider'),
-    'a custom agent AgentMux launches does take part');
+    'a custom agent TmuxAgents launches does take part');
   for (const agent of AGENT_IDS) freeProvider.agentState[agent].present = false;
 
   // Free mode never launches: a missing mirrored session is reported, not created.
@@ -2052,7 +2052,7 @@ async function run() {
 
   // ---- a UI mirror is window-local state, never settings ---------------------------
   // A mirror is a pointer at a tmux session on this machine: written into user
-  // settings it surfaced in every AgentMux window, and in .vscode/settings.json
+  // settings it surfaced in every TmuxAgents window, and in .vscode/settings.json
   // it could even be committed and leak onto other machines. The + menu flow
   // therefore stores it in workspaceState; a hand-written `session` entry in
   // customAgents stays the deliberate way to share one.
@@ -2071,7 +2071,7 @@ async function run() {
       quickPickAnswer = offered;
       inputBoxAnswer = 'CI tail';
       await mirrorProvider.addTmuxSession();
-      const stored = state.get('claudeTmux.mirrorAgents');
+      const stored = state.get('tmuxAgents.mirrorAgents');
       assert.ok(Array.isArray(stored) && stored.some((e) => e.session === 'ci-tail'),
         'a UI-added mirror is stored in workspaceState');
       assert.ok(!(settings.get('customAgents') || []).some((e) => e.session === 'ci-tail'),
@@ -2097,14 +2097,14 @@ async function run() {
         'a user-settings entry can still be removed from here');
       quickPickAnswer = [mirrorPick, settingsPick];
       await mirrorProvider.removeCustomAgent();
-      assert.ok(!(state.get('claudeTmux.mirrorAgents') || []).some((e) => e.session === 'ci-tail'),
+      assert.ok(!(state.get('tmuxAgents.mirrorAgents') || []).some((e) => e.session === 'ci-tail'),
         'the mirror store loses the removed mirror');
       assert.strictEqual((settings.get('customAgents') || []).length, 0,
         'and the settings list loses its entry too');
     } finally {
       mirrorProvider.closeIpcServer();
       setMirrorStore(null);
-      state.delete('claudeTmux.mirrorAgents');
+      state.delete('tmuxAgents.mirrorAgents');
       settings.set('customAgents', []);
       // The registry is one shared object for the whole file: leave it the way
       // these tests found it, with every built-in present.
@@ -2118,7 +2118,7 @@ async function run() {
     }
   }
 
-  // ---- @agentmux_adopt: a tmux session flag asks for a window-local mirror ----
+  // ---- @tmux_agents_adopt: a tmux session flag asks for a window-local mirror ----
   {
     const memento = { get: (k) => state.get(k), update: async (k, v) => { state.set(k, v); } };
     setMirrorStore(memento);
@@ -2126,7 +2126,7 @@ async function run() {
     try {
       adoptListOutput = 'flagged\t1\nlabelled\tBuild server\nplain\t\noff-flag\t0\n';
       await adoptProvider.adoptFlaggedSessions();
-      const stored = state.get('claudeTmux.mirrorAgents') || [];
+      const stored = state.get('tmuxAgents.mirrorAgents') || [];
       const flagged = stored.find((e) => e.session === 'flagged');
       const labelled = stored.find((e) => e.session === 'labelled');
       assert.ok(flagged, 'a flagged session is adopted into this window');
@@ -2137,7 +2137,7 @@ async function run() {
       assert.ok(!(settings.get('customAgents') || []).some((e) => e.session === 'flagged'),
         'adoption goes to window state, never shared settings');
       const consumed = calls.filter((c) => c.command === 'tmux'
-        && c.args[0] === 'set-option' && c.args.includes('@agentmux_adopt'));
+        && c.args[0] === 'set-option' && c.args.includes('@tmux_agents_adopt'));
       assert.ok(consumed.some((c) => c.args.includes('flagged'))
         && consumed.some((c) => c.args.includes('labelled')),
         'the flag is consumed so no other window adopts the same session');
@@ -2145,17 +2145,17 @@ async function run() {
       calls.length = 0;
       adoptListOutput = 'flagged\t\nlabelled\t\n';
       await adoptProvider.adoptFlaggedSessions();
-      assert.strictEqual((state.get('claudeTmux.mirrorAgents') || []).length, 2,
+      assert.strictEqual((state.get('tmuxAgents.mirrorAgents') || []).length, 2,
         'a consumed flag does not adopt twice');
       // A session this window already mirrors is driven, not adopted.
       adoptListOutput = 'flagged\t1\n';
       await adoptProvider.adoptFlaggedSessions();
-      assert.strictEqual((state.get('claudeTmux.mirrorAgents') || []).filter((e) => e.session === 'flagged').length, 1,
+      assert.strictEqual((state.get('tmuxAgents.mirrorAgents') || []).filter((e) => e.session === 'flagged').length, 1,
         'an already-driven session is never re-adopted');
     } finally {
       adoptProvider.closeIpcServer();
       setMirrorStore(null);
-      state.delete('claudeTmux.mirrorAgents');
+      state.delete('tmuxAgents.mirrorAgents');
       adoptListOutput = null;
       calls.length = 0;
     }
@@ -2201,7 +2201,7 @@ async function run() {
     assert.strictEqual(extractLimitWindows({ hello: 'world' }), null);
 
     // The statusline gate never hijacks a status line the user configured.
-    const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-home-'));
+    const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-home-'));
     try {
       assert.strictEqual(userHasClaudeStatusline(fakeHome), false, 'no Claude settings -> free to install ours');
       fs.mkdirSync(path.join(fakeHome, '.claude'), { recursive: true });
@@ -2291,8 +2291,8 @@ async function run() {
   // the counting is sed/grep inside a shell string — the exact place a mock
   // could drift from reality.
   {
-    const hookDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-hook-'));
-    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-bin-'));
+    const hookDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-hook-'));
+    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-bin-'));
     const log = path.join(hookDir, 'tmux.log');
     fs.writeFileSync(path.join(binDir, 'tmux'),
       '#!/bin/sh\necho "$@" >> "$TMUX_LOG"\n', { mode: 0o755 });
@@ -2307,15 +2307,15 @@ async function run() {
         return fs.readFileSync(log, 'utf8');
       };
       let out = run('done', '{"session_id":"s","hook_event_name":"Stop"}');
-      assert.ok(out.includes('@agentmux_state done'), 'no task list -> done stands');
+      assert.ok(out.includes('@tmux_agents_state done'), 'no task list -> done stands');
       out = run('done', '{"session_id":"s","background_tasks":[{"id":"a","status":"running","type":"subagent"}]}');
-      assert.ok(out.includes('@agentmux_state working'), 'a running subagent keeps the turn working');
+      assert.ok(out.includes('@tmux_agents_state working'), 'a running subagent keeps the turn working');
       out = run('done', '{"background_tasks":[{"id":"a","status":"running","type":"monitor"},{"id":"b","status":"completed","type":"subagent"}]}');
-      assert.ok(out.includes('@agentmux_state done'), 'monitors and finished tasks never count');
+      assert.ok(out.includes('@tmux_agents_state done'), 'monitors and finished tasks never count');
       out = run('done', '{"background_tasks":[{"id":"a","status":"running","type":"shell"},{"id":"b","status":"running","type":"subagent"}]}');
-      assert.ok(out.includes('@agentmux_state working'), 'shells still running hold the state');
+      assert.ok(out.includes('@tmux_agents_state working'), 'shells still running hold the state');
       out = run('working', '{"background_tasks":[{"id":"a","status":"running","type":"subagent"}]}');
-      assert.ok(out.includes('@agentmux_state working'), 'non-done states pass through untouched');
+      assert.ok(out.includes('@tmux_agents_state working'), 'non-done states pass through untouched');
       const settingsJson = JSON.parse(fs.readFileSync(paths.settings, 'utf8'));
       assert.ok(settingsJson.hooks.SubagentStop, 'SubagentStop is hooked so the last task can close the turn');
     } finally {
@@ -2471,20 +2471,20 @@ async function run() {
     const declared = new Set(navPkg.contributes.commands.map((c) => c.command));
     const bindings = navPkg.contributes.keybindings;
     for (const b of bindings) {
-      assert.ok(declared.has(b.command) || b.command === 'claudeTmux.view.focus', `${b.command} is not a declared command`);
+      assert.ok(declared.has(b.command) || b.command === 'tmuxAgents.view.focus', `${b.command} is not a declared command`);
       assert.strictEqual(b.mac, b.key.replace(/^ctrl\+/, 'cmd+'), `${b.key}: the mac chord mirrors the default one`);
     }
     assert.strictEqual(new Set(bindings.map((b) => b.key)).size, bindings.length, 'no chord is bound twice');
     const keyOf = (command, index) => bindings.find((b) => b.command === command && (index === undefined || b.args?.index === index))?.key;
-    assert.strictEqual(keyOf('claudeTmux.pickAgent'), 'ctrl+shift+alt+g');
-    assert.strictEqual(keyOf('claudeTmux.nextAgent'), 'ctrl+shift+alt+j');
-    assert.strictEqual(keyOf('claudeTmux.prevAgent'), 'ctrl+shift+alt+k');
-    assert.strictEqual(keyOf('claudeTmux.lastAgent'), 'ctrl+shift+alt+l');
-    assert.strictEqual(keyOf('claudeTmux.newInstance'), 'ctrl+shift+alt+n');
-    for (let i = 1; i <= 9; i++) assert.strictEqual(keyOf('claudeTmux.jumpAgent', i), `ctrl+shift+alt+${i}`);
+    assert.strictEqual(keyOf('tmuxAgents.pickAgent'), 'ctrl+shift+alt+g');
+    assert.strictEqual(keyOf('tmuxAgents.nextAgent'), 'ctrl+shift+alt+j');
+    assert.strictEqual(keyOf('tmuxAgents.prevAgent'), 'ctrl+shift+alt+k');
+    assert.strictEqual(keyOf('tmuxAgents.lastAgent'), 'ctrl+shift+alt+l');
+    assert.strictEqual(keyOf('tmuxAgents.newInstance'), 'ctrl+shift+alt+n');
+    for (let i = 1; i <= 9; i++) assert.strictEqual(keyOf('tmuxAgents.jumpAgent', i), `ctrl+shift+alt+${i}`);
     assert.ok(/\(e\.ctrlKey \|\| e\.metaKey\) && e\.shiftKey && e\.altKey\) return;/
       .test(fs.readFileSync(path.join(root, 'media/main.js'), 'utf8')),
-      'the mirror must not swallow the AgentMux chord family');
+      'the mirror must not swallow the TmuxAgents chord family');
   }
 
   // ---- scriptable surface ----------------------------------------------------------------
@@ -2657,7 +2657,7 @@ async function run() {
   // ---- integrations are inspectable, not just removable ----------------------------------
   {
     const integrations = makeProvider();
-    const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-int-'));
+    const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-int-'));
     const priorXdg2 = process.env.XDG_CONFIG_HOME;
     const priorPi2 = process.env.PI_CODING_AGENT_DIR;
     process.env.XDG_CONFIG_HOME = path.join(fakeHome, 'config');
@@ -2679,7 +2679,7 @@ async function run() {
       assert.strictEqual(after['pi-extension'].state, 'installed');
       assert.strictEqual(after['opencode-plugin'].state, 'installed');
 
-      // A file left behind by an older AgentMux must read as stale, not as fine.
+      // A file left behind by an older TmuxAgents must read as stale, not as fine.
       fs.writeFileSync(after['pi-extension'].file, '// an older version\n');
       const stale = Object.fromEntries(integrations.integrationCatalog().map((e) => [e.id, e]));
       assert.strictEqual(stale['pi-extension'].state, 'out of date',
@@ -2974,14 +2974,14 @@ async function run() {
   }
 
   // ---- enabled agents: the roster is a setting ------------------------------------
-  // The built-ins AgentMux shows come from claudeTmux.enabledAgents; hermes and
+  // The built-ins TmuxAgents shows come from tmuxAgents.enabledAgents; hermes and
   // pi are off by default. A disabled agent must be absent everywhere at once
   // (tab, presence, status), while custom agents stay explicit choices and an
   // empty or misspelled list must never leave the view with nothing to show.
   {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
     assert.strictEqual(
-      JSON.stringify(pkg.contributes.configuration.properties['claudeTmux.enabledAgents'].default),
+      JSON.stringify(pkg.contributes.configuration.properties['tmuxAgents.enabledAgents'].default),
       JSON.stringify(DEFAULT_ENABLED_AGENTS),
       'package.json and the code must agree on the default roster');
 
@@ -3011,12 +3011,12 @@ async function run() {
     filtered.closeIpcServer();
 
     // A saved tab that is now disabled falls back to the first enabled agent.
-    state.set('claudeTmux.activeAgent', 'hermes');
+    state.set('tmuxAgents.activeAgent', 'hermes');
     const fallback = makeProvider();
     assert.strictEqual(fallback.activeAgent, 'claude',
       'a disabled saved tab falls back to the first enabled agent');
     fallback.closeIpcServer();
-    state.delete('claudeTmux.activeAgent');
+    state.delete('tmuxAgents.activeAgent');
 
     // Unknown ids are dropped, matching is forgiving, order stays canonical.
     settings.set('enabledAgents', [' DEVIN ', 'nope', 'claude']);
@@ -3058,7 +3058,7 @@ async function run() {
     api.closeIpcServer();
 
     // ---- a disabled integration is hidden unless it is already installed --------
-    const fakeHome2 = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-enabled-'));
+    const fakeHome2 = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-enabled-'));
     const priorXdg = process.env.XDG_CONFIG_HOME;
     const priorPiDir = process.env.PI_CODING_AGENT_DIR;
     process.env.XDG_CONFIG_HOME = path.join(fakeHome2, 'config');
@@ -3093,7 +3093,7 @@ async function run() {
   {
     const { execFileSync } = require('child_process');
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-    const out = execFileSync(process.execPath, [path.join(root, 'bin', 'agentmux-mcp.js')], {
+    const out = execFileSync(process.execPath, [path.join(root, 'bin', 'tmux-agents-mcp.js')], {
       input: '{"jsonrpc":"2.0","id":1,"method":"initialize"}\n'
         + '{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n',
       encoding: 'utf8',
@@ -3168,7 +3168,7 @@ async function run() {
     // Numbered labels, custom label persistence, marks, and tab ordering.
     assert.strictEqual(multi.instanceLabel('claude'), 'Claude 1');
     assert.strictEqual(multi.instanceLabel('claude-2'), 'Claude 2');
-    assert.strictEqual(multi.instanceLabel('claude-3'), 'Claude Auth', 'tmux @agentmux_label is preserved on discovery');
+    assert.strictEqual(multi.instanceLabel('claude-3'), 'Claude Auth', 'tmux @tmux_agents_label is preserved on discovery');
     assert.strictEqual(multi.instanceLabel('codex'), 'Codex 1');
     assert.strictEqual(multi.instanceLabel('codex-2'), 'Codex 2');
     assert.strictEqual(multi.instanceMark('claude'), 'CC1');
@@ -3192,13 +3192,13 @@ async function run() {
       'when another project owns <base>__4, the new instance disambiguates with the workspace path hash');
     multi.removeExtraInstance('claude-4');
 
-    // Rename instance updates label and stamps @agentmux_label on its tmux session only.
+    // Rename instance updates label and stamps @tmux_agents_label on its tmux session only.
     calls.length = 0;
     inputBoxAnswer = 'Claude Tests';
     await multi.renameInstance('claude-2');
     assert.strictEqual(multi.instanceLabel('claude-2'), 'Claude Tests');
-    assert.ok(calls.some((c) => c.args[0] === 'set-option' && c.args.includes(`tmux_${folder}__2`) && c.args.includes('@agentmux_label') && c.args.includes('Claude Tests')),
-      'rename stamps @agentmux_label on the exact instance session');
+    assert.ok(calls.some((c) => c.args[0] === 'set-option' && c.args.includes(`tmux_${folder}__2`) && c.args.includes('@tmux_agents_label') && c.args.includes('Claude Tests')),
+      'rename stamps @tmux_agents_label on the exact instance session');
     inputBoxAnswer = undefined;
 
     // Handoff, Arbiter, IPC and scriptable API work with sibling instances.
@@ -3271,7 +3271,7 @@ async function run() {
     assert.strictEqual(uriToHostPath('file:///tmp/my%20shot.png'), '/tmp/my shot.png');
     assert.strictEqual(uriToHostPath('https://example.com/a.png'), '', 'remote HTTP URLs are ignored');
 
-    const imgWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-img-'));
+    const imgWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-img-'));
     vscode.workspace.workspaceFolders[0].uri.fsPath = imgWorkspace;
     const imgProvider = makeProvider();
     imgProvider.ensureInstance('claude-2', 'claude', 2, 'tmux_claude_2');
@@ -3280,7 +3280,7 @@ async function run() {
     imgProvider.activeAgent = 'claude-2';
 
     try {
-      // Valid PNG data URL -> saved inside gitignored .claude/agentmux/ and bracketed-pasted.
+      // Valid PNG data URL -> saved inside gitignored .claude/tmux-agents/ and bracketed-pasted.
       calls.length = 0;
       messages.length = 0;
       const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
@@ -3290,15 +3290,15 @@ async function run() {
         data: `data:image/png;base64,${pngBytes.toString('base64')}`,
       });
       assert.strictEqual(res.ok, true);
-      assert.ok(res.path.startsWith(path.join(imgWorkspace, '.claude', 'agentmux', 'paste-')) && res.path.endsWith('.png'));
+      assert.ok(res.path.startsWith(path.join(imgWorkspace, '.claude', 'tmux-agents', 'paste-')) && res.path.endsWith('.png'));
       assert.deepStrictEqual(fs.readFileSync(res.path), pngBytes, 'written image bytes match clipboard payload');
-      assert.strictEqual(fs.readFileSync(path.join(imgWorkspace, '.claude', 'agentmux', '.gitignore'), 'utf8'), '*\n');
+      assert.strictEqual(fs.readFileSync(path.join(imgWorkspace, '.claude', 'tmux-agents', '.gitignore'), 'utf8'), '*\n');
       assert.strictEqual(calls.filter((c) => c.args[0] === 'paste-buffer').length, 1, 'image path is delivered via bracketed paste');
       assert.strictEqual(deliveredInput(), `${res.path} `, 'pasted path ends with a trailing space');
       assert.strictEqual(lastOfType('imagePasted').agent, 'claude-2');
 
       // Old paste-* files (>24h) are swept by sweepChannel(); fresh ones survive.
-      const staleImg = path.join(imgWorkspace, '.claude', 'agentmux', 'paste-1000-old.png');
+      const staleImg = path.join(imgWorkspace, '.claude', 'tmux-agents', 'paste-1000-old.png');
       fs.writeFileSync(staleImg, pngBytes);
       const oldTime = new Date(Date.now() - 48 * 3600 * 1000);
       fs.utimesSync(staleImg, oldTime, oldTime);
@@ -3355,7 +3355,7 @@ async function run() {
     assert.strictEqual(claudePromptHasDraft(box('\x1b[39m❯\u00a0\n  second line')), true, 'a multi-line draft counts');
     assert.strictEqual(claudePromptHasDraft('no prompt box here'), true, 'an unknown layout is never typed over');
 
-    const lockDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-ide-'));
+    const lockDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-ide-'));
     try {
       fs.writeFileSync(path.join(lockDir, '111.lock'), JSON.stringify({ pid: 1, workspaceFolders: ['/w/a'], ideName: 'VSCodium' }));
       fs.writeFileSync(path.join(lockDir, '222.lock'), JSON.stringify({ pid: 1, workspaceFolders: ['/w/b/', '/w/c'], ideName: 'VSCodium' }));
@@ -3365,7 +3365,7 @@ async function run() {
       assert.deepStrictEqual([...locks.map((l) => l.port)].sort(), [111, 222], 'unreadable locks are skipped');
       const b = locks.find((l) => l.port === 222);
       assert.ok(lockCoversPath(b, '/w/b'), 'a workspace folder itself is covered');
-      assert.ok(lockCoversPath(b, '/w/b/.agentmux/worktrees/claude'), 'so is anything inside it');
+      assert.ok(lockCoversPath(b, '/w/b/.tmux-agents/worktrees/claude'), 'so is anything inside it');
       assert.ok(!lockCoversPath(b, '/w/bb'), 'a sibling with a shared prefix is not');
       assert.ok(lockMatchesFolders(b, ['/w/c', '/w/b']), 'the window lock matches by folder set, in any order');
       assert.ok(!lockMatchesFolders(b, ['/w/b']), 'a subset is another window');
@@ -3453,7 +3453,7 @@ async function run() {
     // stamp, then the pane title.
     const row = (...cols) => [...cols.slice(0, 7), '', ...cols.slice(7)].join('\t');
     const listing = [
-      row('_agentmux_ctl_1', '/elsewhere', 'tmux', '', '', '', '', ''),
+      row('_tmux_agents_ctl_1', '/elsewhere', 'tmux', '', '', '', '', ''),
       row('tmux_claude_here', workspace, 'claude', 'claude', 'working', 'Bash', '', 'mine'),
       row('prueba', '/home/u/Downloads', 'bash', '', '', '', '', 'host'),
       row('tmux_codex_trading', '/home/u/trading', 'codex', 'codex', 'working', 'Bash', '', 'Improve strategies'),
@@ -3532,7 +3532,7 @@ async function run() {
       const sent = await ask({ action: 'prompt', agent: 'tmux_codex_trading', text: 'run the tests' });
       assert.deepStrictEqual([sent.ok, sent.sent, sent.foreign], [true, true, true]);
       const buffer = calls.find((c) => c.args[0] === 'set-buffer').args.pop();
-      assert.ok(buffer.startsWith('[AgentMux message from ') && buffer.endsWith('\nrun the tests'), 'the message carries a header saying who is talking');
+      assert.ok(buffer.startsWith('[TmuxAgents message from ') && buffer.endsWith('\nrun the tests'), 'the message carries a header saying who is talking');
       assert.ok(buffer.includes('not your user'), 'and that it is not the user');
       assert.deepStrictEqual(typed().map((c) => c.args[0]), ['set-buffer', 'paste-buffer', 'send-keys'], 'pasted, then submitted');
 
@@ -3578,9 +3578,9 @@ async function run() {
       assert.ok(warningCalls[1][0].includes('codex@trading'), 'the modal names the foreign caller by project');
       warningAnswer = 'Allow once';
       assert.strictEqual((await ask({ action: 'prompt', agent: 'tmux_claude_here', text: 'the answer is 8080', fromPane: '%7' })).ok, true);
-      assert.ok(delivered.agent === 'claude' && delivered.data.startsWith('[AgentMux message from codex@trading')
+      assert.ok(delivered.agent === 'claude' && delivered.data.startsWith('[TmuxAgents message from codex@trading')
         && delivered.data.endsWith('\nthe answer is 8080\r'), 'the reply arrives with the same header');
-      assert.ok(/To reply, run: .*agentmux'? prompt '?tmux_codex_trading'? /.test(delivered.data), 'and a runnable way back');
+      assert.ok(/To reply, run: .*tmux-agents'? prompt '?tmux_codex_trading'? /.test(delivered.data), 'and a runnable way back');
       othersProvider.agentState.claude.status = 'needs-input';
       assert.strictEqual((await ask({ action: 'prompt', agent: 'claude', text: 'x', fromPane: '%7' })).error, 'agent_blocked');
       othersProvider.agentState.claude.status = 'idle';
@@ -3611,18 +3611,18 @@ async function run() {
     }
   }
 
-  // ---- the installable agentmux skill -----------------------------------------
+  // ---- the installable tmux-agents skill -----------------------------------------
   {
-    const skillHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-skill-'));
+    const skillHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-skill-'));
     const prior = { claude: process.env.CLAUDE_CONFIG_DIR, codex: process.env.CODEX_HOME };
     process.env.CLAUDE_CONFIG_DIR = path.join(skillHome, 'claude');
     process.env.CODEX_HOME = path.join(skillHome, 'codex');
     const skillProvider = makeProvider();
     try {
-      const text = agentmuxSkillText();
-      assert.ok(text.startsWith('---\nname: agentmux\n'), 'the front matter stays first');
-      assert.ok(text.includes(SKILL_MARKER) && text.includes(path.join(root, 'bin', 'agentmux')), 'the copy names this install\'s CLI');
-      assert.ok(!text.includes('<path-to-agentmux>'), 'and its MCP server path');
+      const text = tmuxAgentsSkillText();
+      assert.ok(text.startsWith('---\nname: tmux-agents\n'), 'the front matter stays first');
+      assert.ok(text.includes(SKILL_MARKER) && text.includes(path.join(root, 'bin', 'tmux-agents')), 'the copy names this install\'s CLI');
+      assert.ok(!text.includes('<path-to-tmux-agents>'), 'and its MCP server path');
 
       fs.mkdirSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true });
       await skillProvider.installSkill();
@@ -3637,11 +3637,11 @@ async function run() {
       refreshInstalledSkills();
       assert.strictEqual(fs.readFileSync(skillPath('claude'), 'utf8'), text);
       fs.mkdirSync(path.dirname(skillPath('codex')), { recursive: true });
-      fs.writeFileSync(skillPath('codex'), '# my own agentmux notes\n');
+      fs.writeFileSync(skillPath('codex'), '# my own tmux-agents notes\n');
       refreshInstalledSkills();
       assert.strictEqual(ensureSkill('codex'), 'foreign');
       assert.strictEqual(removeSkill('codex'), false);
-      assert.strictEqual(fs.readFileSync(skillPath('codex'), 'utf8'), '# my own agentmux notes\n', 'a skill AgentMux did not write is never overwritten or removed');
+      assert.strictEqual(fs.readFileSync(skillPath('codex'), 'utf8'), '# my own tmux-agents notes\n', 'a skill TmuxAgents did not write is never overwritten or removed');
 
       assert.strictEqual(removeSkill('claude'), true);
       assert.ok(!fs.existsSync(path.dirname(skillPath('claude'))), 'removal takes the now-empty skill folder with it');
@@ -3672,7 +3672,7 @@ async function run() {
     assert.strictEqual(parsed.has('6fe2a6a5-c204-4ab5-83f6-eb7901b13d9c'), false, '(untitled) is ignored');
     assert.strictEqual(parsed.get('11111111-2222-3333-4444-555555555555').length, 120, 'long titles are capped at 120 chars');
 
-    const fakeProc = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-agy-proc-'));
+    const fakeProc = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-agy-proc-'));
     try {
       // Pane shell (1001) -> child agy process (1002) holding presence lock.
       fs.mkdirSync(path.join(fakeProc, '1001', 'task', '1001'), { recursive: true });
@@ -3707,6 +3707,11 @@ async function run() {
         agentInfoOutput = `antigravity\t1\tagy\t1700000000\tgen-a\t\t\t\t1001\t99\t0\t\t\t${os.hostname()}\n`;
         await agyProvider.pollPresence(true);
         assert.strictEqual(agyProvider.agentState.antigravity.paneTitle, 'AntiGravity Tab Subtitle Issue');
+        assert.strictEqual(lastOfType('agents').tabSubtitles, true, 'tab subtitles are enabled by default');
+        settings.set('tabSubtitles', false);
+        agyProvider.postAgents();
+        assert.strictEqual(lastOfType('agents').tabSubtitles, false, 'tab subtitles can be turned off');
+        settings.delete('tabSubtitles');
 
         agentInfoOutput = 'antigravity\t1\tagy\t1700000000\tgen-a\t\t\t\t1001\t99\t0\t\t\tNative OSC Title\n';
         await agyProvider.pollPresence(true);
@@ -3779,7 +3784,7 @@ async function run() {
     } = internals;
     // Values come from the extension's vm context, so compare by shape, not prototype.
     const busSame = (actual, expected, message) => assert.strictEqual(JSON.stringify(actual), JSON.stringify(expected), message);
-    const busDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-bus-'));
+    const busDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-bus-'));
     const busFile = path.join(busDir, 'config.json');
     const savedEnv = { url: process.env.AGENT_BUS_URL, token: process.env.AGENT_BUS_TOKEN, xdg: process.env.XDG_CONFIG_HOME };
     delete process.env.AGENT_BUS_URL;
@@ -3940,7 +3945,7 @@ async function run() {
         lookup = { status: 'done', replies: [{ id: 'r1' }] };
         busSame(await busCheckSent(backProvider, readBusConfig()), []);
         assert.strictEqual(busSentList(backProvider)[0].answered, true);
-        backProvider.context.workspaceState.update('agentmux.busSent', [{ id: 'new1', target: 'duet', summary: 'x', agent: 'claude', at: Date.now() }]);
+        backProvider.context.workspaceState.update('tmuxAgents.busSent', [{ id: 'new1', target: 'duet', summary: 'x', agent: 'claude', at: Date.now() }]);
         lookup = { status: 'failed', replies: [] };
         notes.length = 0;
         busSame(await busCheckSent(backProvider, readBusConfig()), []);
@@ -3956,9 +3961,9 @@ async function run() {
         'handoff targets stay local even when agent-bus is configured');
 
       const busPkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-      assert.deepStrictEqual(busPkg.contributes.configuration.properties['claudeTmux.busDeliverReplies'].enum, ['manual', 'notify', 'auto']);
+      assert.deepStrictEqual(busPkg.contributes.configuration.properties['tmuxAgents.busDeliverReplies'].enum, ['manual', 'notify', 'auto']);
       const busCommands = busPkg.contributes.commands.map((c) => c.command);
-      assert.ok(busCommands.includes('agentmux.busSend') && busCommands.includes('agentmux.busCheckInbox'));
+      assert.ok(busCommands.includes('tmuxAgents.busSend') && busCommands.includes('tmuxAgents.busCheckInbox'));
     } finally {
       setBusFetch(null);
       vscode.window.showQuickPick = savedPick;
@@ -3994,7 +3999,7 @@ async function run() {
     assert.strictEqual(isInsideWorkspace(workspace + '-sibling', workspace), false, 'a sibling sharing the prefix is not inside');
     assert.strictEqual(workspaceRelative(subDir, workspace), 'src/view');
     assert.strictEqual(workspaceRelative(workspace, workspace), '');
-    assert.strictEqual(workspaceRelative(path.join(workspace, '.agentmux', 'worktrees', 'claude-2', 'src', 'view'), workspace), 'src/view',
+    assert.strictEqual(workspaceRelative(path.join(workspace, '.tmux-agents', 'worktrees', 'claude-2', 'src', 'view'), workspace), 'src/view',
       'the worktree prefix is not part of how the folder reads');
 
     const savedAnswer = warningAnswer;
@@ -4016,7 +4021,7 @@ async function run() {
       assert.strictEqual(created.args[created.args.indexOf('-s') + 1], name,
         'a subfolder session never takes slot 1: the primary tab stays the workspace root\'s');
       assert.strictEqual(created.args[created.args.indexOf('-c') + 1], subDir, 'tmux starts it in the subfolder');
-      assert.deepStrictEqual(created.args.slice(created.args.indexOf(';')), [';', 'set-option', '-t', name, '@agentmux_root', realRoot],
+      assert.deepStrictEqual(created.args.slice(created.args.indexOf(';')), [';', 'set-option', '-t', name, '@tmux_agents_root', realRoot],
         'and it is stamped with its workspace in the same invocation that creates it');
       const inst = sub.instances.get('claude-2');
       assert.ok(inst && sub.agentState['claude-2'].present, 'the new tab is live');
@@ -4026,9 +4031,9 @@ async function run() {
       assert.strictEqual(sub.instanceCwd('claude'), workspace, 'every other tab keeps the workspace root');
       assert.strictEqual(sub.instanceSubdir('claude-2'), 'src/view');
       assert.strictEqual(sub.instanceLabel('claude-2'), 'Claude · view', 'the tab is named after where it runs');
-      assert.strictEqual(sub.channelDir('claude-2'), path.join(subDir, '.claude', 'agentmux'),
+      assert.strictEqual(sub.channelDir('claude-2'), path.join(subDir, '.claude', 'tmux-agents'),
         'its coordination files live where its relative paths resolve');
-      assert.strictEqual(sub.channelDir('claude'), path.join(workspace, '.claude', 'agentmux'));
+      assert.strictEqual(sub.channelDir('claude'), path.join(workspace, '.claude', 'tmux-agents'));
       assert.strictEqual(await sessionBelongsToWorkspace(name), true);
       sub.postAgents();
       assert.strictEqual(lastOfType('agents').agents['claude-2'].subdir, 'src/view');
@@ -4065,7 +4070,7 @@ async function run() {
       const recreated = calls.find((c) => c.args[0] === 'new-session');
       assert.ok(recreated, 'restart recreates the session');
       assert.strictEqual(recreated.args[recreated.args.indexOf('-c') + 1], subDir, 'in the same subfolder');
-      assert.ok(recreated.args.includes('@agentmux_root'));
+      assert.ok(recreated.args.includes('@tmux_agents_root'));
 
       // Cleanup lists them as this project's.
       quickPickItems = null;
@@ -4087,19 +4092,19 @@ async function run() {
     }
 
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-    assert.ok(pkg.contributes.commands.some((c) => c.command === 'claudeTmux.newInstanceInFolder'));
-    assert.ok(pkg.contributes.menus['explorer/context'].some((m) => m.command === 'claudeTmux.newInstanceInFolder'),
+    assert.ok(pkg.contributes.commands.some((c) => c.command === 'tmuxAgents.newInstanceInFolder'));
+    assert.ok(pkg.contributes.menus['explorer/context'].some((m) => m.command === 'tmuxAgents.newInstanceInFolder'),
       'folders in the Explorer offer it');
-    assert.ok(source.includes("registerCommand('claudeTmux.newInstanceInFolder'") || fs.readFileSync(path.join(root, 'extension.js'), 'utf8').includes("registerCommand('claudeTmux.newInstanceInFolder'"));
+    assert.ok(source.includes("registerCommand('tmuxAgents.newInstanceInFolder'") || fs.readFileSync(path.join(root, 'extension.js'), 'utf8').includes("registerCommand('tmuxAgents.newInstanceInFolder'"));
   }
 
   // ---- keyboard shortcuts list ----------------------------------------------------
   {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-    assert.ok(pkg.contributes.commands.some((c) => c.command === 'claudeTmux.showKeybindings'));
-    assert.ok(pkg.contributes.menus['view/title'].some((m) => m.command === 'claudeTmux.showKeybindings' && !/^navigation/.test(m.group)),
+    assert.ok(pkg.contributes.commands.some((c) => c.command === 'tmuxAgents.showKeybindings'));
+    assert.ok(pkg.contributes.menus['view/title'].some((m) => m.command === 'tmuxAgents.showKeybindings' && !/^navigation/.test(m.group)),
       'listed in the view\'s … menu, not as a toolbar icon');
-    assert.ok(fs.readFileSync(path.join(root, 'extension.js'), 'utf8').includes("registerCommand('claudeTmux.showKeybindings'"));
+    assert.ok(fs.readFileSync(path.join(root, 'extension.js'), 'utf8').includes("registerCommand('tmuxAgents.showKeybindings'"));
     const kp = makeProvider();
     try {
       quickPickItems = null;
@@ -4107,21 +4112,21 @@ async function run() {
       executedCommands.length = 0;
       await kp.showKeybindings();
       const labels = quickPickItems.map((i) => `${i.label} ${i.description || ''}`);
-      for (const kb of pkg.contributes.keybindings.filter((k) => k.command !== 'claudeTmux.jumpAgent')) {
+      for (const kb of pkg.contributes.keybindings.filter((k) => k.command !== 'tmuxAgents.jumpAgent')) {
         assert.ok(quickPickItems.some((i) => i.detail === kb.command), `${kb.command} is listed`);
       }
       assert.ok(labels.some((l) => l.startsWith('Ctrl+Shift+Alt+1…9 ')), 'the nine jump chords collapse into one row');
-      assert.ok(labels.some((l) => /^Ctrl\+Shift\+A Focus the AgentMux view/.test(l)));
+      assert.ok(labels.some((l) => /^Ctrl\+Shift\+A Focus the TmuxAgents view/.test(l)));
       assert.ok(labels.some((l) => l.startsWith('Alt+↑ ')) && labels.some((l) => l.startsWith('F6 ')), 'the side bar\'s own keys are listed');
       assert.strictEqual(quickPickItems.filter((i) => i.kind === (vscode.QuickPickItemKind?.Separator ?? -1)).length, 2);
 
       quickPickAnswer = (items) => items.find((i) => i.action === 'edit');
       await kp.showKeybindings();
       assert.ok(executedCommands.includes('workbench.action.openGlobalKeybindings'), 'opens the Keyboard Shortcuts editor');
-      quickPickAnswer = (items) => items.find((i) => i.detail === 'claudeTmux.nextAgent');
+      quickPickAnswer = (items) => items.find((i) => i.detail === 'tmuxAgents.nextAgent');
       executedCommands.length = 0;
       await kp.showKeybindings();
-      assert.ok(executedCommands.includes('claudeTmux.nextAgent'), 'picking a global shortcut runs it');
+      assert.ok(executedCommands.includes('tmuxAgents.nextAgent'), 'picking a global shortcut runs it');
     } finally {
       quickPickItems = null;
       quickPickAnswer = undefined;
@@ -4135,10 +4140,10 @@ async function run() {
       MANIFEST_KEY, PRUNE_GRACE_MS, restoreMode, sameBoot, normalizeManifest, syncEntries, planRestore, restoreCommand,
     } = internals;
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.contributes.configuration.properties['claudeTmux.restoreAfterReboot'].default, 'off',
+    assert.strictEqual(pkg.contributes.configuration.properties['tmuxAgents.restoreAfterReboot'].default, 'off',
       'restoring after a reboot is opt-in');
-    assert.ok(pkg.contributes.commands.some((c) => c.command === 'claudeTmux.restoreSessions'));
-    assert.ok(fs.readFileSync(path.join(root, 'extension.js'), 'utf8').includes("registerCommand('claudeTmux.restoreSessions'"));
+    assert.ok(pkg.contributes.commands.some((c) => c.command === 'tmuxAgents.restoreSessions'));
+    assert.ok(fs.readFileSync(path.join(root, 'extension.js'), 'utf8').includes("registerCommand('tmuxAgents.restoreSessions'"));
     assert.strictEqual(restoreMode(undefined), 'off');
     assert.strictEqual(restoreMode('always'), 'off', 'an unknown value is off, not on');
     assert.strictEqual(restoreMode('auto'), 'auto');
@@ -4159,7 +4164,7 @@ async function run() {
     let out = syncEntries([entry('claude', 's1', { conversationId: 'c1' })], [entry('claude', 's1'), entry('codex', 's2')]);
     assert.strictEqual(names(out), 's1,s2');
     assert.strictEqual(out[0].conversationId, 'c1');
-    // Killed from AgentMux: gone at once, server or no server.
+    // Killed from TmuxAgents: gone at once, server or no server.
     assert.strictEqual(names(syncEntries([entry('claude', 's1')], [], { serverAlive: false, forgotten: new Set(['s1']) })), '');
     // Vanished with the server: kept, that is the case being covered.
     assert.strictEqual(names(syncEntries([entry('claude', 's1')], [], { serverAlive: false })), 's1');
@@ -4273,7 +4278,7 @@ async function run() {
         'each session comes back under its own name');
       assert.strictEqual(created[0].args[created[0].args.indexOf('-c') + 1], workspace);
       assert.strictEqual(created[1].args[created[1].args.indexOf('-c') + 1], subDir, 'and in its own folder');
-      assert.ok(created[1].args.includes('@agentmux_root'), 'a subfolder session is stamped again');
+      assert.ok(created[1].args.includes('@tmux_agents_root'), 'a subfolder session is stamped again');
       const launched = calls.filter((c) => c.args[0] === 'send-keys').map((c) => c.args.join(' '));
       assert.ok(launched.some((l) => /claude --resume '?conv-root/.test(l)), 'the root agent resumes its conversation');
       assert.ok(launched.some((l) => /claude --resume '?conv-sub/.test(l)), 'the subfolder agent resumes its own');
@@ -4339,7 +4344,7 @@ async function run() {
   // ---- initialize project: AGENTS.md / CLAUDE.md --------------------------------
   {
     const { planProjectInit, applyProjectInit, projectInitialized, PROJECT_BLOCK } = internals;
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-init-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-init-'));
     const file = (name) => path.join(dir, name);
     const read = (name) => fs.readFileSync(file(name), 'utf8');
     // Joined: arrays from the extension's vm context are not deepStrictEqual to ours.
@@ -4380,7 +4385,7 @@ async function run() {
 
       // Damaged markers are reported, never guessed at.
       fs.rmSync(file('CLAUDE.md'));
-      fs.writeFileSync(file('AGENTS.md'), '# Mine\n<!-- agentmux:start -->\nhalf a block\n');
+      fs.writeFileSync(file('AGENTS.md'), '# Mine\n<!-- tmux-agents:start -->\nhalf a block\n');
       const damaged = planProjectInit(dir)[0];
       assert.strictEqual(damaged.action, 'skip');
       assert.strictEqual(damaged.text, undefined);
@@ -4400,8 +4405,8 @@ async function run() {
 
       // The suggestion: once per workspace, never for an initialized project,
       // and "Never ask" turns it off everywhere.
-      const offers = () => infoCalls.filter((call) => /not set up for AgentMux/.test(call[0])).length;
-      const key = 'claudeTmux.projectInitOffered';
+      const offers = () => infoCalls.filter((call) => /not set up for TmuxAgents/.test(call[0])).length;
+      const key = 'tmuxAgents.projectInitOffered';
       infoCalls.length = 0;
       state.delete(key);
       await initProvider.offerProjectInit();
@@ -4434,8 +4439,8 @@ async function run() {
       initProvider.closeIpcServer();
     }
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-    assert.ok(pkg.contributes.commands.some((c) => c.command === 'claudeTmux.initProject'));
-    assert.ok(fs.readFileSync(path.join(root, 'extension.js'), 'utf8').includes("registerCommand('claudeTmux.initProject'"));
+    assert.ok(pkg.contributes.commands.some((c) => c.command === 'tmuxAgents.initProject'));
+    assert.ok(fs.readFileSync(path.join(root, 'extension.js'), 'utf8').includes("registerCommand('tmuxAgents.initProject'"));
     assert.ok(source.includes('this.offerProjectInit()'), 'starting an agent is what triggers the suggestion');
   }
 
@@ -4444,8 +4449,8 @@ async function run() {
     const row = (...cols) => cols.join('\t');
     const existingDirs = new Set([workspace, '/home/u/other-proj', '/home/u/scratch']);
     const hostListing = [
-      row(`_agentmux_ctl_${process.pid}`, '/', '1700000000', '1', '1', 'tmux', '', '', '', '', '', '', ''),
-      row('_agentmux_ctl_999999', '/', '1700000000', '0', '1', 'tmux', '', '', '', '', '', '', ''),
+      row(`_tmux_agents_ctl_${process.pid}`, '/', '1700000000', '1', '1', 'tmux', '', '', '', '', '', '', ''),
+      row('_tmux_agents_ctl_999999', '/', '1700000000', '0', '1', 'tmux', '', '', '', '', '', '', ''),
       row('tmux_claude_here', workspace, '1700000000', '0', '1', 'claude', 'claude', 'claude', 'working', 'Bash', '', '', 'Here'),
       row('tmux_codex_other', '/home/u/other-proj', '1700000000', '0', '1', 'codex', 'codex', 'codex', 'working', 'Edit', 'Refactor', '', 'Tab\ttitle'),
       row('tmux_claude_exited', '/home/u/other-proj', '1700000000', '0', '1', 'bash', 'claude', 'claude', 'done', '', '', '', 'shell'),
@@ -4461,9 +4466,9 @@ async function run() {
       pidAlive: (pid) => pid === process.pid,
     });
     const byName = Object.fromEntries(parsed.map((r) => [r.session, r]));
-    assert.strictEqual(byName[`_agentmux_ctl_${process.pid}`], undefined, 'live control client is hidden');
-    assert.strictEqual(byName._agentmux_ctl_999999.group, 'orphaned', 'stale control client is surfaced as orphaned');
-    assert.strictEqual(byName._agentmux_ctl_999999.cleanupCandidate, true);
+    assert.strictEqual(byName[`_tmux_agents_ctl_${process.pid}`], undefined, 'live control client is hidden');
+    assert.strictEqual(byName._tmux_agents_ctl_999999.group, 'orphaned', 'stale control client is surfaced as orphaned');
+    assert.strictEqual(byName._tmux_agents_ctl_999999.cleanupCandidate, true);
     assert.strictEqual(byName.tmux_claude_here.group, 'workspace');
     assert.strictEqual(byName.tmux_claude_here.status, 'live');
     assert.strictEqual(byName.tmux_claude_here.cleanupCandidate, false);
@@ -4479,7 +4484,7 @@ async function run() {
     assert.strictEqual(byName.tmux_claude_deleted.pathMissing, true);
     assert.strictEqual(byName.tmux_claude_deleted.cleanupCandidate, true);
     assert.strictEqual(byName['my-dev-server'].group, 'external');
-    assert.strictEqual(byName['my-dev-server'].isAgentMux, false);
+    assert.strictEqual(byName['my-dev-server'].isTmuxAgents, false);
     assert.strictEqual(byName['my-dev-server'].cleanupCandidate, false);
 
     // Command flow: bulk cleanup & external kill confirmation.
@@ -4491,7 +4496,7 @@ async function run() {
       calls.length = 0;
       await hostProvider.manageHostSessions();
       assert.ok(HOST_SESSIONS_FORMAT.includes('#{session_windows}'));
-      assert.ok((quickPickItems || []).some((i) => i.bulk === 'cleanup'), 'offers bulk cleanup when exited/orphaned AgentMux sessions exist');
+      assert.ok((quickPickItems || []).some((i) => i.bulk === 'cleanup'), 'offers bulk cleanup when exited/orphaned TmuxAgents sessions exist');
       assert.ok((quickPickItems || []).some((i) => i.bulk === 'multi'), 'offers multi-select kill');
       assert.strictEqual(calls.filter((c) => c.args[0] === 'kill-session').length, 0, 'cancelling kills nothing');
 
@@ -4511,7 +4516,7 @@ async function run() {
       assert.strictEqual(warningCalls.length, 1);
       assert.ok(warningCalls[0][1].detail.includes('tmux_claude_exited'), 'confirmation lists session names');
 
-      // Killing an external session flags that AgentMux did not create it.
+      // Killing an external session flags that TmuxAgents did not create it.
       step = 0;
       quickPickAnswer = (items) => {
         step++;
@@ -4523,7 +4528,7 @@ async function run() {
       calls.length = 0;
       await hostProvider.manageHostSessions();
       assert.deepStrictEqual(calls.filter((c) => c.args[0] === 'kill-session').map((c) => c.args.at(-1)), ['=my-dev-server']);
-      assert.ok(warningCalls[0][1].detail.includes('not created by AgentMux'));
+      assert.ok(warningCalls[0][1].detail.includes('not created by TmuxAgents'));
 
       // otherAgentActions offers Kill tmux session and omits Open folder when missing.
       quickPickAnswer = (items) => {
@@ -4535,7 +4540,7 @@ async function run() {
       calls.length = 0;
       await hostProvider.otherAgentActions({
         session: 'tmux_claude_deleted',
-        path: '/nonexistent/agentmux-deleted-folder-xyz',
+        path: '/nonexistent/tmux-agents-deleted-folder-xyz',
         project: 'deleted-folder',
         agentType: 'claude',
         label: '',
@@ -4543,7 +4548,7 @@ async function run() {
       });
       assert.deepStrictEqual(calls.filter((c) => c.args[0] === 'kill-session').map((c) => c.args.at(-1)), ['=tmux_claude_deleted']);
 
-      // cleanupSessions recognizes renamed/custom-prefix sessions stamped with AgentMux metadata.
+      // cleanupSessions recognizes renamed/custom-prefix sessions stamped with TmuxAgents metadata.
       sessionListOutput = [
         `renamed_custom_proj\t${workspace}\t1700000000\t0\t1\t\tclaude\t`,
         `pane_stamped_proj\t${workspace}\t1700000000\t0\t1\t\t\tcodex`,
@@ -4554,7 +4559,7 @@ async function run() {
       await hostProvider.cleanupSessions();
       const metaOffered = [...(quickPickItems || [])].map((i) => i.session).sort();
       assert.deepStrictEqual(metaOffered, ['pane_stamped_proj', 'renamed_custom_proj'],
-        'cleanupSessions finds AgentMux-stamped sessions regardless of prefix and still excludes unmarked ones');
+        'cleanupSessions finds TmuxAgents-stamped sessions regardless of prefix and still excludes unmarked ones');
 
       // Stop toast offers "Kill session" when agent exits to an idle shell, and killOnExit respects attached/windows.
       hostProvider.agentState.claude.present = true;
@@ -4601,11 +4606,11 @@ async function run() {
     }
 
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-    assert.ok(pkg.contributes.commands.some((c) => c.command === 'claudeTmux.manageHostSessions'));
-    assert.ok(pkg.contributes.menus['view/title'].some((m) => m.command === 'claudeTmux.manageHostSessions'));
-    assert.ok(pkg.contributes.menus.commandPalette.some((m) => m.command === 'claudeTmux.manageHostSessions'));
-    assert.strictEqual(pkg.contributes.configuration.properties['claudeTmux.killOnExit'].default, false);
-    assert.ok(fs.readFileSync(path.join(root, 'extension.js'), 'utf8').includes("registerCommand('claudeTmux.manageHostSessions'"));
+    assert.ok(pkg.contributes.commands.some((c) => c.command === 'tmuxAgents.manageHostSessions'));
+    assert.ok(pkg.contributes.menus['view/title'].some((m) => m.command === 'tmuxAgents.manageHostSessions'));
+    assert.ok(pkg.contributes.menus.commandPalette.some((m) => m.command === 'tmuxAgents.manageHostSessions'));
+    assert.strictEqual(pkg.contributes.configuration.properties['tmuxAgents.killOnExit'].default, false);
+    assert.ok(fs.readFileSync(path.join(root, 'extension.js'), 'utf8').includes("registerCommand('tmuxAgents.manageHostSessions'"));
   }
 
   // ---- security hardening regression tests ------------------------------------
@@ -4621,17 +4626,17 @@ async function run() {
       'extension must declare untrustedWorkspaces.supported = false');
     const props = pkg.contributes.configuration.properties;
     for (const key of [
-      'claudeTmux.claudeArgs', 'claudeTmux.codexArgs', 'claudeTmux.codexFullAccess',
-      'claudeTmux.opencodeArgs', 'claudeTmux.hermesArgs', 'claudeTmux.piArgs',
-      'claudeTmux.antigravityArgs', 'claudeTmux.devinArgs', 'claudeTmux.customAgents',
-      'claudeTmux.handoffVerifyCommand', 'claudeTmux.handoffTodoFile', 'claudeTmux.crossWorkspace',
-      'claudeTmux.busDeliverReplies', 'claudeTmux.autoResume', 'claudeTmux.restoreAfterReboot',
-      'claudeTmux.detectionRules', 'claudeTmux.fontFamily', 'claudeTmux.cursorStyle',
-      'claudeTmux.claudeOauthUsage',
+      'tmuxAgents.claudeArgs', 'tmuxAgents.codexArgs', 'tmuxAgents.codexFullAccess',
+      'tmuxAgents.opencodeArgs', 'tmuxAgents.hermesArgs', 'tmuxAgents.piArgs',
+      'tmuxAgents.antigravityArgs', 'tmuxAgents.devinArgs', 'tmuxAgents.customAgents',
+      'tmuxAgents.handoffVerifyCommand', 'tmuxAgents.handoffTodoFile', 'tmuxAgents.crossWorkspace',
+      'tmuxAgents.busDeliverReplies', 'tmuxAgents.autoResume', 'tmuxAgents.restoreAfterReboot',
+      'tmuxAgents.detectionRules', 'tmuxAgents.fontFamily', 'tmuxAgents.cursorStyle',
+      'tmuxAgents.claudeOauthUsage',
     ]) {
       assert.strictEqual(props[key]?.scope, 'machine', `${key} must be machine-scoped`);
     }
-    assert.strictEqual(props['claudeTmux.claudeOauthUsage'].default, false,
+    assert.strictEqual(props['tmuxAgents.claudeOauthUsage'].default, false,
       'reading ~/.claude/.credentials.json must be opt-in');
 
     // 2. tmux format-string escaping in status-right.
@@ -4658,29 +4663,29 @@ async function run() {
       assert.ok(html.includes('data-cursor="block"'), 'invalid cursorStyle falls back to block');
       assert.ok(html.includes('font-size: 12px;'), 'invalid fontSize falls back to 12');
 
-      // 4. Symlink protection in workspace .claude/agentmux/ writes.
-      const tmpWs = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-sym-ws-'));
-      const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-sym-out-'));
+      // 4. Symlink protection in workspace .claude/tmux-agents/ writes.
+      const tmpWs = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-sym-ws-'));
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-sym-out-'));
       const victim = path.join(outside, 'victim.txt');
       fs.writeFileSync(victim, 'UNTOUCHED', 'utf8');
       const savedFolders = vscode.workspace.workspaceFolders;
       try {
         vscode.workspace.workspaceFolders = [{ uri: { fsPath: tmpWs } }];
-        fs.mkdirSync(path.join(tmpWs, '.claude', 'agentmux'), { recursive: true });
-        fs.symlinkSync(victim, path.join(tmpWs, '.claude', 'agentmux', 'agentmux.sock'));
-        assert.strictEqual(hasSymlinkSegment(path.join(tmpWs, '.claude', 'agentmux', 'agentmux.sock'), tmpWs), true);
+        fs.mkdirSync(path.join(tmpWs, '.claude', 'tmux-agents'), { recursive: true });
+        fs.symlinkSync(victim, path.join(tmpWs, '.claude', 'tmux-agents', 'tmux-agents.sock'));
+        assert.strictEqual(hasSymlinkSegment(path.join(tmpWs, '.claude', 'tmux-agents', 'tmux-agents.sock'), tmpWs), true);
         secProvider.writeWorkspaceSocketPointer('/tmp/fake.sock');
         assert.strictEqual(fs.readFileSync(victim, 'utf8'), 'UNTOUCHED',
           'writeWorkspaceSocketPointer must not overwrite a symlink target');
 
         // Symlinked directory must also be refused by EventLog.ensureDir().
-        const symWs2 = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-sym-ws2-'));
+        const symWs2 = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-sym-ws2-'));
         try {
           vscode.workspace.workspaceFolders = [{ uri: { fsPath: symWs2 } }];
           fs.mkdirSync(path.join(symWs2, '.claude'), { recursive: true });
-          fs.symlinkSync(outside, path.join(symWs2, '.claude', 'agentmux'));
+          fs.symlinkSync(outside, path.join(symWs2, '.claude', 'tmux-agents'));
           assert.strictEqual(secProvider.eventLog.ensureDir(), null,
-            'EventLog.ensureDir must refuse symlinked .claude/agentmux');
+            'EventLog.ensureDir must refuse symlinked .claude/tmux-agents');
           assert.ok(!fs.existsSync(path.join(outside, '.gitignore')),
             'must not write .gitignore outside workspace through symlink');
         } finally {
@@ -4832,7 +4837,7 @@ async function run() {
 
     // 5. Integration: copyConversation + openConversationInEditor (transcript & tmux fallback)
     const convProvider = makeProvider();
-    const convWs = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-conv-ws-'));
+    const convWs = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-conv-ws-'));
     const savedFolders = vscode.workspace.workspaceFolders;
     const savedCapture = captureOutput;
     const savedTrack = trackNewSessions;
@@ -4873,12 +4878,12 @@ async function run() {
         'must capture from start of scrollback (-S -)');
       assert.strictEqual(clipboardWrites[0], 'User: hi\nOpenCode: hello from scrollback\n');
 
-      // Open conversation in editor file (.claude/agentmux/conversation-*.md)
+      // Open conversation in editor file (.claude/tmux-agents/conversation-*.md)
       openedDocuments.length = 0;
       messages.length = 0;
       const opened = await convProvider.openConversationInEditor('claude');
       assert.strictEqual(opened.ok, true);
-      assert.ok(opened.filePath.includes(path.join('.claude', 'agentmux', 'conversation-claude-')));
+      assert.ok(opened.filePath.includes(path.join('.claude', 'tmux-agents', 'conversation-claude-')));
       assert.ok(opened.filePath.endsWith('.md'));
       assert.ok(fs.existsSync(opened.filePath), 'exported conversation file should exist on disk');
       assert.ok(fs.readFileSync(opened.filePath, 'utf8').includes('Fix the login bug'));

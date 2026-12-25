@@ -2,6 +2,8 @@ node_modules/
 *.vsix
 .DS_Store
 .claude/agentmux/
+.claude/tmux-agents/
+.tmux-agents/
 *.sock
 
 

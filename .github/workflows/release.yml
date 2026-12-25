@@ -34,7 +34,7 @@ jobs:
             exit 1
           fi
 
-      - run: npm run package -- --out agentmux.vsix
+      - run: npm run package -- --out tmux-agents.vsix
 
       - name: GitHub Release
         env:
@@ -42,15 +42,15 @@ jobs:
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" agentmux.vsix --clobber
+          gh release upload "$GITHUB_REF_NAME" tmux-agents.vsix --clobber
 
       - name: Publish to Visual Studio Marketplace
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: npx --yes @vscode/vsce publish --packagePath agentmux.vsix --skip-duplicate
+        run: npx --yes @vscode/vsce publish --packagePath tmux-agents.vsix --skip-duplicate
 
       - name: Publish to Open VSX
         if: ${{ !cancelled() }}
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
-        run: npx --yes ovsx publish agentmux.vsix --skip-duplicate
+        run: npx --yes ovsx publish tmux-agents.vsix --skip-duplicate

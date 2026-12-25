@@ -1,6 +1,6 @@
 'use strict';
 
-// ClaudeTmuxView methods:
+// TmuxAgentsView methods:
 // the presence loop and tmux push notifications.
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 
@@ -172,7 +172,7 @@ module.exports = {
         const fallback = this.presentAgents()[0] || (this.hasInstance(this.activeAgent) ? null : (AGENT_IDS[0] || 'claude'));
         if (fallback && fallback !== this.activeAgent) {
           this.activeAgent = fallback;
-          this.context.workspaceState.update('claudeTmux.activeAgent', fallback);
+          this.context.workspaceState.update('tmuxAgents.activeAgent', fallback);
           this.postActiveAgent();
           changed = true;
         }
@@ -231,7 +231,7 @@ module.exports = {
     }
     vscode.window.showInformationMessage(
       `${labels.length} agents stopped in this workspace: ${labels.join(', ')}.`, 'Manage sessions…'
-    ).then((choice) => { if (choice) vscode.commands.executeCommand('claudeTmux.killPick'); });
+    ).then((choice) => { if (choice) vscode.commands.executeCommand('tmuxAgents.killPick'); });
   },
 
   // ---- push-driven refresh (control-mode subscriptions or pipe tap) ---------
@@ -239,8 +239,8 @@ module.exports = {
   onControlNotification(line) {
     if (!line.startsWith('%subscription-changed ')) return;
     const name = line.split(' ')[1] || '';
-    if (!name.startsWith('agentmux-')) return;
-    const agent = name.slice('agentmux-'.length);
+    if (!name.startsWith('tmux-agents-')) return;
+    const agent = name.slice('tmux-agents-'.length);
     if (this.hasInstance(agent)) this.onPaneEvent(agent);
   },
 
@@ -268,7 +268,7 @@ module.exports = {
     const key = state?.present && name ? name : null;
     if (this._subscribed.agent === agent && this._subscribed.name === key) return !!key;
     if (this._subscribed.agent) {
-      await controlClient.exec(['refresh-client', '-B', `agentmux-${this._subscribed.agent}`]);
+      await controlClient.exec(['refresh-client', '-B', `tmux-agents-${this._subscribed.agent}`]);
     }
     this._subscribed = { agent: null, name: null };
     if (!key) {
@@ -281,7 +281,7 @@ module.exports = {
     if (!paneId.startsWith('%')) return false;
     const sub = await controlClient.exec([
       'refresh-client', '-B',
-      `agentmux-${agent}:${paneId}:#{history_size},#{cursor_x},#{cursor_y},#{pane_width},#{pane_height}`,
+      `tmux-agents-${agent}:${paneId}:#{history_size},#{cursor_x},#{cursor_y},#{pane_width},#{pane_height}`,
     ]);
     if (!sub.ok) return false;
     this._subscribed = { agent, name: key };

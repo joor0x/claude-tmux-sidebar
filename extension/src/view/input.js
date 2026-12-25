@@ -1,6 +1,6 @@
 'use strict';
 
-// ClaudeTmuxView methods:
+// TmuxAgentsView methods:
 // the input pump, prompt history, image paste, drops and file links.
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 
@@ -122,7 +122,7 @@ module.exports = {
     if (line.startsWith(' ')) return;
     const trimmed = line.trim();
     if (trimmed.length < 3) return;
-    const key = 'claudeTmux.promptHistory';
+    const key = 'tmuxAgents.promptHistory';
     const history = this.context.workspaceState.get(key) || [];
     if (history[history.length - 1] === trimmed) return;
     history.push(trimmed);
@@ -132,18 +132,18 @@ module.exports = {
 
   postPromptHistory() {
     if (!this.view) return;
-    const history = this.context.workspaceState.get('claudeTmux.promptHistory') || [];
+    const history = this.context.workspaceState.get('tmuxAgents.promptHistory') || [];
     this.view.webview.postMessage({ type: 'promptHistory', list: history.slice().reverse() });
   },
 
   clearPromptHistory() {
-    this.context.workspaceState.update('claudeTmux.promptHistory', []);
-    vscode.window.showInformationMessage('AgentMux prompt history cleared for this workspace.');
+    this.context.workspaceState.update('tmuxAgents.promptHistory', []);
+    vscode.window.showInformationMessage('TmuxAgents prompt history cleared for this workspace.');
   },
 
   // ---- image paste & drag-and-drop -------------------------------------------
   // Saves clipboard or dropped images onto the tmux host (inside the gitignored
-  // .claude/agentmux/ directory so sandboxed CLIs and Remote-SSH hosts can read
+  // .claude/tmux-agents/ directory so sandboxed CLIs and Remote-SSH hosts can read
   // them, falling back to os.tmpdir()) and bracketed-pastes the file path into
   // the active agent pane so Claude Code, Codex, OpenCode, etc. attach it.
   async handlePasteImage(message) {
@@ -313,7 +313,7 @@ module.exports = {
     if (count === 1 || count % 10 === 0) {
       const label = this.instanceLabel(agent);
       this.output().appendLine(
-        `[${new Date().toLocaleTimeString()}] AgentMux: input to ${label} not delivered (${reason}): `
+        `[${new Date().toLocaleTimeString()}] TmuxAgents: input to ${label} not delivered (${reason}): `
         + `${failedBytes} bytes discarded${pendingBytes ? `, ${pendingBytes} pending discarded` : ''} (#${count}).`
       );
     }
@@ -384,7 +384,7 @@ module.exports = {
     const bytes = Buffer.from(data, 'utf8');
     if (paste && bytes.length > PASTE_MAX_BYTES) return fail('too-large', data, false);
     if (paste && !data.includes('\0')) {
-      const bufferName = `claude-tmux-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+      const bufferName = `tmux-agents-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
       const loaded = await tmuxInput(['set-buffer', '-b', bufferName, '--', data]);
       const loadedErr = classify(loaded);
       if (loadedErr) return fail(loadedErr === 'timeout' ? 'timeout' : 'tmux', data);

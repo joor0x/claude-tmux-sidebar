@@ -1,8 +1,8 @@
 'use strict';
 
-// ClaudeTmuxView methods:
+// TmuxAgentsView methods:
 // Lightweight handoffs (source-authored briefing + fresh Git facts, delivered
-// directly without Pair Mode locks or ACK round-trips) and the .claude/agentmux
+// directly without Pair Mode locks or ACK round-trips) and the .claude/tmux-agents
 // file channel (also used by Arbiter rounds).
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 
@@ -21,7 +21,7 @@ const { extractMarkedBlock, sourceHandoffPrompt } = require('../handoff-prompts'
 const { agentSessionInfo } = require('../launch');
 
 module.exports = {
-  // ---- .claude/agentmux file channel ------------------------------------------
+  // ---- .claude/tmux-agents file channel ------------------------------------------
   // The agents' only coordination medium is the workspace .claude directory:
   // briefings, deliveries and arbiter answers travel as files there, with the
   // pane-scrape block as automatic fallback for write-restricted agents.
@@ -29,11 +29,11 @@ module.exports = {
   // The prompts name the channel by a RELATIVE path, and an agent resolves that
   // against the folder it runs in. So each file lives in the channel of the
   // agent that writes or reads it: the workspace root's for most, the
-  // subfolder's own .claude/agentmux for a session started in a subfolder
+  // subfolder's own .claude/tmux-agents for a session started in a subfolder
   // (which, besides, may not be allowed to write above its own folder).
   channelDir(agent) {
     const cwd = (agent && this.instanceCwd(agent)) || workspaceFolder();
-    return cwd ? path.join(cwd, '.claude', 'agentmux') : null;
+    return cwd ? path.join(cwd, '.claude', 'tmux-agents') : null;
   },
 
   channelFile(name, agent) {
@@ -397,7 +397,7 @@ module.exports = {
         details,
       ] : []),
       '',
-      'Repository facts added by AgentMux:',
+      'Repository facts added by TmuxAgents:',
       `Branch / HEAD: ${repo.branch} / ${repo.head}`,
       'Git status:', repo.status,
       'Unstaged diff summary:', repo.diff,
@@ -408,7 +408,7 @@ module.exports = {
       ...(repo.verify ? [`Verification output (${repo.verify.cmd}, exit ${repo.verify.exit}):`, repo.verify.tail] : []),
       ...(repo.resume ? [`Conversation resume pointers (best-effort): ${repo.resume}`] : []),
       '',
-      'Before doing any work, recursively read and follow every Markdown instruction under .claude/ (except .claude/agentmux/, the transient coordination channel).',
+      'Before doing any work, recursively read and follow every Markdown instruction under .claude/ (except .claude/tmux-agents/, the transient coordination channel).',
       modeInstruction,
     ].join('\n');
   },
@@ -452,7 +452,7 @@ module.exports = {
     const targetName = this.cachedReadySession(target, cwd) || await this.sessionNameForInstance(target);
     const sourceLabel = this.instanceLabel(source);
     const targetLabel = this.instanceLabel(target);
-    // Preferred delivery: the briefing goes into the .claude/agentmux channel
+    // Preferred delivery: the briefing goes into the .claude/tmux-agents channel
     // and only a short pointer is pasted into the TUI — no capture-window or
     // giant-paste limits. Falls back to pasting the full text.
     const handoffFile = this.channelFile(`handoff-${id}.md`, target);
@@ -469,8 +469,8 @@ module.exports = {
     }
     const payload = transaction.usedFile
       ? [
-          `AgentMux handoff from ${sourceLabel} to ${targetLabel}.`,
-          `Read the workspace file .claude/agentmux/handoff-${id}.md now and follow it completely.`,
+          `TmuxAgents handoff from ${sourceLabel} to ${targetLabel}.`,
+          `Read the workspace file .claude/tmux-agents/handoff-${id}.md now and follow it completely.`,
         ].join('\n')
       : text;
     let targetInfo = null;
@@ -504,7 +504,7 @@ module.exports = {
     this.cleanupChannel(id, { keepHandoff: transaction.usedFile });
     this.handoff = null;
     this.activeAgent = target;
-    this.context.workspaceState.update('claudeTmux.activeAgent', target);
+    this.context.workspaceState.update('tmuxAgents.activeAgent', target);
     const state = this.agentState[target];
     state.lastActivity = Date.now();
     this.setAgentStatus(target, 'working');
@@ -512,7 +512,7 @@ module.exports = {
     this.postAgents();
     this.setSize(this.cols, this.rows);
     this.postHandoffResult(true);
-    vscode.window.showInformationMessage(`AgentMux: handoff sent to ${targetLabel}.`);
+    vscode.window.showInformationMessage(`TmuxAgents: handoff sent to ${targetLabel}.`);
   },
 
   cancelHandoff(id) {

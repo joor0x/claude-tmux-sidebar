@@ -1,6 +1,6 @@
 'use strict';
 
-// ClaudeTmuxView methods:
+// TmuxAgentsView methods:
 // Arbiter rounds (parallel answers, side-by-side comparison).
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 
@@ -105,7 +105,7 @@ module.exports = {
       question,
       '',
       ...(fileMode ? [
-        `Write your answer to the workspace file .claude/agentmux/answer-${id}-${agent}.md (create directories if needed).`,
+        `Write your answer to the workspace file .claude/tmux-agents/answer-${id}-${agent}.md (create directories if needed).`,
         'The very last line of that file must be the end marker described below.',
         'If you cannot write files, print the answer in your reply as one delimited block using both markers.',
       ] : ['Return only one delimited block.']),
@@ -261,7 +261,7 @@ module.exports = {
     this.switchAgent(winner);
     this.postAgents();
     if (this.view) this.view.webview.postMessage({ type: 'arbiterDone', id: arb.id, winner });
-    vscode.window.showInformationMessage(`AgentMux: ${this.instanceLabel(winner)} selected — switched to its tab to proceed.`);
+    vscode.window.showInformationMessage(`TmuxAgents: ${this.instanceLabel(winner)} selected — switched to its tab to proceed.`);
   },
 
   cancelArbiter(id) {

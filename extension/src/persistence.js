@@ -3,7 +3,7 @@
 // Restoring sessions after the tmux server went away with the host (a reboot).
 //
 // Nothing survives a reboot inside tmux, so what is kept is a small manifest of
-// the sessions AgentMux was running in a workspace: enough to create each one
+// the sessions TmuxAgents was running in a workspace: enough to create each one
 // again under the same name, in the same folder, resuming the conversation its
 // agent was in. Everything here is pure (no vscode, no tmux) so it can be
 // reasoned about and tested on its own; ../view/restore.js does the I/O.
@@ -11,11 +11,11 @@
 const fs = require('fs');
 const os = require('os');
 
-const MANIFEST_KEY = 'claudeTmux.restoreManifest';
+const MANIFEST_KEY = 'tmuxAgents.restoreManifest';
 const MANIFEST_VERSION = 1;
 const RESTORE_MODES = ['off', 'ask', 'auto'];
 
-// A session that vanished without being killed from AgentMux is dropped from
+// A session that vanished without being killed from TmuxAgents is dropped from
 // the manifest only after it has stayed gone this long. A host shutting down
 // stops the agents a moment before it stops tmux and this extension: without
 // the grace, the last thing written before a reboot would be an empty manifest.
@@ -88,7 +88,7 @@ function normalizeManifest(raw) {
 // The next manifest entries, given the previous ones and what runs right now.
 //   - a running session is recorded as it is now (keeping the conversation id
 //     already known for it when the live read has none yet);
-//   - one killed from AgentMux (`forgotten`) is dropped at once;
+//   - one killed from TmuxAgents (`forgotten`) is dropped at once;
 //   - one that vanished while the tmux server is still up (the agent quit, or
 //     the session was closed from a terminal) is dropped after PRUNE_GRACE_MS;
 //   - one that vanished WITH the server is kept: that is the crash or reboot

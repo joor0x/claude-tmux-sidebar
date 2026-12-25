@@ -1,8 +1,8 @@
 {
-  "name": "claude-tmux-sidebar",
-  "displayName": "AgentMux (joor0x fork) — Claude, Codex, OpenCode, Hermes, Pi, Antigravity & Devin in tmux",
-  "description": "Seven agents, one terminal flow — plus free mode, which mirrors any tmux session you already have: switch fast and hand off work intelligently between Claude Code, Codex, OpenCode, Hermes, Pi, Google Antigravity and Devin in tmux.",
-  "version": "0.18.0",
+  "name": "tmux-agents",
+  "displayName": "TmuxAgents — Multi-Agent Tmux Panel & Sidebar",
+  "description": "Run multiple instances of Claude Code, Codex, Antigravity, OpenCode, Hermes, Pi & Devin in persistent tmux sessions — from a movable VS Code Panel or Sidebar, plus free mode for any existing tmux session.",
+  "version": "1.0.0",
   "publisher": "joor0x",
   "license": "MIT",
   "icon": "icon.png",
@@ -32,7 +32,10 @@
     "sidebar",
     "ai",
     "remote-ssh",
-    "agent"
+    "agent",
+    "panel",
+    "multi-agent",
+    "tmux-agents"
   ],
   "galleryBanner": {
     "color": "#0e1b2a",
@@ -50,12 +53,12 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false,
-      "description": "AgentMux launches CLI coding agents and interacts with tmux sessions in the workspace."
+      "description": "TmuxAgents launches CLI coding agents and interacts with tmux sessions in the workspace."
     }
   },
   "main": "./extension.js",
   "bin": {
-    "agentmux": "./bin/agentmux"
+    "tmux-agents": "./bin/tmux-agents"
   },
   "scripts": {
     "lint": "eslint .",
@@ -67,456 +70,456 @@
     "viewsContainers": {
       "panel": [
         {
-          "id": "claudeTmux",
-          "title": "AgentMux",
+          "id": "tmuxAgents",
+          "title": "TmuxAgents",
           "icon": "media/icon.svg"
         }
       ]
     },
     "views": {
-      "claudeTmux": [
+      "tmuxAgents": [
         {
-          "id": "claudeTmux.view",
-          "name": "AgentMux",
+          "id": "tmuxAgents.view",
+          "name": "TmuxAgents",
           "type": "webview"
         }
       ]
     },
     "commands": [
       {
-        "command": "claudeTmux.attach",
+        "command": "tmuxAgents.attach",
         "title": "Resume / switch active agent session…",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(history)"
       },
       {
-        "command": "claudeTmux.restart",
+        "command": "tmuxAgents.restart",
         "title": "Restart active agent in this session",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(refresh)"
       },
       {
-        "command": "claudeTmux.kill",
+        "command": "tmuxAgents.kill",
         "title": "Kill active agent session",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(trash)"
       },
       {
-        "command": "claudeTmux.killPick",
+        "command": "tmuxAgents.killPick",
         "title": "Manage this workspace's tmux sessions…",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(list-selection)"
       },
       {
-        "command": "claudeTmux.moveView",
-        "title": "Move AgentMux…",
-        "category": "AgentMux"
+        "command": "tmuxAgents.moveView",
+        "title": "Move TmuxAgents…",
+        "category": "TmuxAgents"
       },
       {
-        "command": "claudeTmux.handoff",
+        "command": "tmuxAgents.handoff",
         "title": "Hand off to the other agent…",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(arrow-swap)"
       },
       {
-        "command": "claudeTmux.arbiter",
+        "command": "tmuxAgents.arbiter",
         "title": "Ask the agents (arbiter)…",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(law)"
       },
       {
-        "command": "claudeTmux.focusAgent",
+        "command": "tmuxAgents.focusAgent",
         "title": "Focus an agent tab",
-        "category": "AgentMux"
+        "category": "TmuxAgents"
       },
       {
-        "command": "claudeTmux.clearPromptHistory",
+        "command": "tmuxAgents.clearPromptHistory",
         "title": "Clear prompt history for this workspace",
-        "category": "AgentMux"
+        "category": "TmuxAgents"
       },
       {
-        "command": "claudeTmux.explainState",
+        "command": "tmuxAgents.explainState",
         "title": "Explain the active agent's state",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(question)"
       },
       {
-        "command": "claudeTmux.explainScreen",
+        "command": "tmuxAgents.explainScreen",
         "title": "Explain a captured screen",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(file-code)"
       },
       {
-        "command": "claudeTmux.cleanupSessions",
+        "command": "tmuxAgents.cleanupSessions",
         "title": "Clean up this project's leftover tmux sessions…",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(clear-all)"
       },
       {
-        "command": "claudeTmux.manageHostSessions",
+        "command": "tmuxAgents.manageHostSessions",
         "title": "List / Manage all tmux sessions on this host…",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(server-process)"
       },
       {
-        "command": "claudeTmux.showKeybindings",
+        "command": "tmuxAgents.showKeybindings",
         "title": "Keyboard shortcuts…",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(keyboard)"
       },
       {
-        "command": "claudeTmux.restoreSessions",
+        "command": "tmuxAgents.restoreSessions",
         "title": "Restore sessions lost to a host restart…",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(history)"
       },
       {
-        "command": "claudeTmux.removeIntegrations",
+        "command": "tmuxAgents.removeIntegrations",
         "title": "Remove agent integrations (hooks and plugins)",
-        "category": "AgentMux"
+        "category": "TmuxAgents"
       },
       {
-        "command": "claudeTmux.showOtherAgents",
+        "command": "tmuxAgents.showOtherAgents",
         "title": "Show agents in other workspaces",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(multiple-windows)"
       },
       {
-        "command": "claudeTmux.addTmuxSession",
+        "command": "tmuxAgents.addTmuxSession",
         "title": "Mirror an existing tmux session (free mode)…",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(add)"
       },
       {
-        "command": "claudeTmux.removeCustomAgent",
+        "command": "tmuxAgents.removeCustomAgent",
         "title": "Remove a custom agent…",
-        "category": "AgentMux"
+        "category": "TmuxAgents"
       },
       {
-        "command": "claudeTmux.installSkill",
-        "title": "Install the agentmux skill for Claude Code and Codex",
-        "category": "AgentMux",
+        "command": "tmuxAgents.installSkill",
+        "title": "Install the tmux-agents skill for Claude Code and Codex",
+        "category": "TmuxAgents",
         "icon": "$(book)"
       },
       {
-        "command": "claudeTmux.initProject",
+        "command": "tmuxAgents.initProject",
         "title": "Initialize project (AGENTS.md / CLAUDE.md)…",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(rocket)"
       },
       {
-        "command": "claudeTmux.manageIntegrations",
+        "command": "tmuxAgents.manageIntegrations",
         "title": "Agent integrations: show, install or remove…",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(plug)"
       },
       {
-        "command": "claudeTmux.gotoAttention",
+        "command": "tmuxAgents.gotoAttention",
         "title": "Go to the agent that needs you",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(bell)"
       },
       {
-        "command": "claudeTmux.lastAgent",
+        "command": "tmuxAgents.lastAgent",
         "title": "Go back to the previous agent",
-        "category": "AgentMux"
+        "category": "TmuxAgents"
       },
       {
-        "command": "claudeTmux.nextAgent",
+        "command": "tmuxAgents.nextAgent",
         "title": "Go to the next running agent",
-        "category": "AgentMux"
+        "category": "TmuxAgents"
       },
       {
-        "command": "claudeTmux.prevAgent",
+        "command": "tmuxAgents.prevAgent",
         "title": "Go to the previous running agent",
-        "category": "AgentMux"
+        "category": "TmuxAgents"
       },
       {
-        "command": "claudeTmux.jumpAgent",
+        "command": "tmuxAgents.jumpAgent",
         "title": "Go to the Nth running agent",
-        "category": "AgentMux"
+        "category": "TmuxAgents"
       },
       {
-        "command": "claudeTmux.pickAgent",
+        "command": "tmuxAgents.pickAgent",
         "title": "Go to agent…",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(list-selection)"
       },
       {
-        "command": "claudeTmux.send",
+        "command": "tmuxAgents.send",
         "title": "Send text to an agent…",
-        "category": "AgentMux"
+        "category": "TmuxAgents"
       },
       {
-        "command": "claudeTmux.capture",
+        "command": "tmuxAgents.capture",
         "title": "Capture an agent's output",
-        "category": "AgentMux"
+        "category": "TmuxAgents"
       },
       {
-        "command": "claudeTmux.copyConversation",
+        "command": "tmuxAgents.copyConversation",
         "title": "Copy conversation to clipboard",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(copy)"
       },
       {
-        "command": "claudeTmux.openConversation",
+        "command": "tmuxAgents.openConversation",
         "title": "Open conversation in editor",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(go-to-file)"
       },
       {
-        "command": "claudeTmux.status",
+        "command": "tmuxAgents.status",
         "title": "Show agent status",
-        "category": "AgentMux"
+        "category": "TmuxAgents"
       },
       {
-        "command": "claudeTmux.waitFor",
+        "command": "tmuxAgents.waitFor",
         "title": "Wait for an agent to finish",
-        "category": "AgentMux"
+        "category": "TmuxAgents"
       },
       {
-        "command": "claudeTmux.addAgentFromPreset",
+        "command": "tmuxAgents.addAgentFromPreset",
         "title": "Add agent preset (Aider, Goose, Cursor, Continue)…",
-        "category": "AgentMux"
+        "category": "TmuxAgents"
       },
       {
-        "command": "claudeTmux.newInstance",
+        "command": "tmuxAgents.newInstance",
         "title": "Start a new agent instance…",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(add)"
       },
       {
-        "command": "claudeTmux.newInstanceInFolder",
+        "command": "tmuxAgents.newInstanceInFolder",
         "title": "New Agent in Folder…",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(folder-opened)"
       },
       {
-        "command": "claudeTmux.renameInstance",
+        "command": "tmuxAgents.renameInstance",
         "title": "Rename active agent instance…",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(edit)"
       },
       {
-        "command": "claudeTmux.mergeWorktree",
+        "command": "tmuxAgents.mergeWorktree",
         "title": "Merge active agent Git worktree into current branch",
-        "category": "AgentMux"
+        "category": "TmuxAgents"
       },
       {
-        "command": "claudeTmux.removeWorktree",
+        "command": "tmuxAgents.removeWorktree",
         "title": "Remove active agent Git worktree",
-        "category": "AgentMux"
+        "category": "TmuxAgents"
       },
       {
-        "command": "agentmux.busSend",
+        "command": "tmuxAgents.busSend",
         "title": "Send to Cloud (agent-bus)…",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(cloud-upload)"
       },
       {
-        "command": "agentmux.busCheckInbox",
+        "command": "tmuxAgents.busCheckInbox",
         "title": "Check agent-bus inbox…",
-        "category": "AgentMux",
+        "category": "TmuxAgents",
         "icon": "$(inbox)"
       }
     ],
     "menus": {
       "view/title": [
         {
-          "command": "claudeTmux.attach",
-          "when": "view == claudeTmux.view",
+          "command": "tmuxAgents.attach",
+          "when": "view == tmuxAgents.view",
           "group": "navigation@1"
         },
         {
-          "command": "claudeTmux.handoff",
-          "when": "view == claudeTmux.view",
+          "command": "tmuxAgents.handoff",
+          "when": "view == tmuxAgents.view",
           "group": "navigation@2"
         },
         {
-          "command": "claudeTmux.kill",
-          "when": "view == claudeTmux.view",
+          "command": "tmuxAgents.kill",
+          "when": "view == tmuxAgents.view",
           "group": "navigation@3"
         },
         {
-          "command": "claudeTmux.copyConversation",
-          "when": "view == claudeTmux.view",
+          "command": "tmuxAgents.copyConversation",
+          "when": "view == tmuxAgents.view",
           "group": "2_conversation@1"
         },
         {
-          "command": "claudeTmux.openConversation",
-          "when": "view == claudeTmux.view",
+          "command": "tmuxAgents.openConversation",
+          "when": "view == tmuxAgents.view",
           "group": "2_conversation@2"
         },
         {
-          "command": "claudeTmux.manageHostSessions",
-          "when": "view == claudeTmux.view"
+          "command": "tmuxAgents.manageHostSessions",
+          "when": "view == tmuxAgents.view"
         },
         {
-          "command": "claudeTmux.showKeybindings",
-          "when": "view == claudeTmux.view",
+          "command": "tmuxAgents.showKeybindings",
+          "when": "view == tmuxAgents.view",
           "group": "9_help@1"
         },
         {
-          "command": "claudeTmux.moveView",
-          "when": "view == claudeTmux.view"
+          "command": "tmuxAgents.moveView",
+          "when": "view == tmuxAgents.view"
         }
       ],
       "explorer/context": [
         {
-          "command": "claudeTmux.newInstanceInFolder",
+          "command": "tmuxAgents.newInstanceInFolder",
           "when": "explorerResourceIsFolder && workspaceFolderCount > 0",
           "group": "navigation@90"
         }
       ],
       "commandPalette": [
         {
-          "command": "claudeTmux.attach"
+          "command": "tmuxAgents.attach"
         },
         {
-          "command": "claudeTmux.restart"
+          "command": "tmuxAgents.restart"
         },
         {
-          "command": "claudeTmux.handoff"
+          "command": "tmuxAgents.handoff"
         },
         {
-          "command": "claudeTmux.arbiter"
+          "command": "tmuxAgents.arbiter"
         },
         {
-          "command": "claudeTmux.kill"
+          "command": "tmuxAgents.kill"
         },
         {
-          "command": "claudeTmux.killPick"
+          "command": "tmuxAgents.killPick"
         },
         {
-          "command": "claudeTmux.moveView"
+          "command": "tmuxAgents.moveView"
         },
         {
-          "command": "claudeTmux.clearPromptHistory"
+          "command": "tmuxAgents.clearPromptHistory"
         },
         {
-          "command": "claudeTmux.focusAgent",
+          "command": "tmuxAgents.focusAgent",
           "when": "false"
         },
         {
-          "command": "claudeTmux.explainState"
+          "command": "tmuxAgents.explainState"
         },
         {
-          "command": "claudeTmux.explainScreen"
+          "command": "tmuxAgents.explainScreen"
         },
         {
-          "command": "claudeTmux.cleanupSessions"
+          "command": "tmuxAgents.cleanupSessions"
         },
         {
-          "command": "claudeTmux.manageHostSessions"
+          "command": "tmuxAgents.manageHostSessions"
         },
         {
-          "command": "claudeTmux.restoreSessions"
+          "command": "tmuxAgents.restoreSessions"
         },
         {
-          "command": "claudeTmux.showKeybindings"
+          "command": "tmuxAgents.showKeybindings"
         },
         {
-          "command": "claudeTmux.removeIntegrations"
+          "command": "tmuxAgents.removeIntegrations"
         },
         {
-          "command": "claudeTmux.addTmuxSession"
+          "command": "tmuxAgents.addTmuxSession"
         },
         {
-          "command": "claudeTmux.removeCustomAgent"
+          "command": "tmuxAgents.removeCustomAgent"
         },
         {
-          "command": "claudeTmux.manageIntegrations"
+          "command": "tmuxAgents.manageIntegrations"
         },
         {
-          "command": "claudeTmux.initProject"
+          "command": "tmuxAgents.initProject"
         },
         {
-          "command": "claudeTmux.gotoAttention"
+          "command": "tmuxAgents.gotoAttention"
         },
         {
-          "command": "claudeTmux.lastAgent"
+          "command": "tmuxAgents.lastAgent"
         },
         {
-          "command": "claudeTmux.nextAgent"
+          "command": "tmuxAgents.nextAgent"
         },
         {
-          "command": "claudeTmux.prevAgent"
+          "command": "tmuxAgents.prevAgent"
         },
         {
-          "command": "claudeTmux.jumpAgent",
+          "command": "tmuxAgents.jumpAgent",
           "when": "false"
         },
         {
-          "command": "claudeTmux.pickAgent"
+          "command": "tmuxAgents.pickAgent"
         },
         {
-          "command": "claudeTmux.newInstance"
+          "command": "tmuxAgents.newInstance"
         },
         {
-          "command": "claudeTmux.newInstanceInFolder"
+          "command": "tmuxAgents.newInstanceInFolder"
         },
         {
-          "command": "claudeTmux.renameInstance"
+          "command": "tmuxAgents.renameInstance"
         },
         {
-          "command": "claudeTmux.send"
+          "command": "tmuxAgents.send"
         },
         {
-          "command": "claudeTmux.capture"
+          "command": "tmuxAgents.capture"
         },
         {
-          "command": "claudeTmux.copyConversation"
+          "command": "tmuxAgents.copyConversation"
         },
         {
-          "command": "claudeTmux.openConversation"
+          "command": "tmuxAgents.openConversation"
         },
         {
-          "command": "claudeTmux.status"
+          "command": "tmuxAgents.status"
         },
         {
-          "command": "claudeTmux.waitFor",
+          "command": "tmuxAgents.waitFor",
           "when": "false"
         }
       ]
     },
     "keybindings": [
       {
-        "command": "claudeTmux.view.focus",
+        "command": "tmuxAgents.view.focus",
         "key": "ctrl+shift+a",
         "mac": "cmd+shift+a"
       },
       {
-        "command": "claudeTmux.gotoAttention",
+        "command": "tmuxAgents.gotoAttention",
         "key": "ctrl+shift+alt+a",
         "mac": "cmd+shift+alt+a"
       },
       {
-        "command": "claudeTmux.pickAgent",
+        "command": "tmuxAgents.pickAgent",
         "key": "ctrl+shift+alt+g",
         "mac": "cmd+shift+alt+g"
       },
       {
-        "command": "claudeTmux.nextAgent",
+        "command": "tmuxAgents.nextAgent",
         "key": "ctrl+shift+alt+j",
         "mac": "cmd+shift+alt+j"
       },
       {
-        "command": "claudeTmux.prevAgent",
+        "command": "tmuxAgents.prevAgent",
         "key": "ctrl+shift+alt+k",
         "mac": "cmd+shift+alt+k"
       },
       {
-        "command": "claudeTmux.lastAgent",
+        "command": "tmuxAgents.lastAgent",
         "key": "ctrl+shift+alt+l",
         "mac": "cmd+shift+alt+l"
       },
       {
-        "command": "claudeTmux.newInstance",
+        "command": "tmuxAgents.newInstance",
         "key": "ctrl+shift+alt+n",
         "mac": "cmd+shift+alt+n"
       },
       {
-        "command": "claudeTmux.jumpAgent",
+        "command": "tmuxAgents.jumpAgent",
         "key": "ctrl+shift+alt+1",
         "mac": "cmd+shift+alt+1",
         "args": {
@@ -524,7 +527,7 @@
         }
       },
       {
-        "command": "claudeTmux.jumpAgent",
+        "command": "tmuxAgents.jumpAgent",
         "key": "ctrl+shift+alt+2",
         "mac": "cmd+shift+alt+2",
         "args": {
@@ -532,7 +535,7 @@
         }
       },
       {
-        "command": "claudeTmux.jumpAgent",
+        "command": "tmuxAgents.jumpAgent",
         "key": "ctrl+shift+alt+3",
         "mac": "cmd+shift+alt+3",
         "args": {
@@ -540,7 +543,7 @@
         }
       },
       {
-        "command": "claudeTmux.jumpAgent",
+        "command": "tmuxAgents.jumpAgent",
         "key": "ctrl+shift+alt+4",
         "mac": "cmd+shift+alt+4",
         "args": {
@@ -548,7 +551,7 @@
         }
       },
       {
-        "command": "claudeTmux.jumpAgent",
+        "command": "tmuxAgents.jumpAgent",
         "key": "ctrl+shift+alt+5",
         "mac": "cmd+shift+alt+5",
         "args": {
@@ -556,7 +559,7 @@
         }
       },
       {
-        "command": "claudeTmux.jumpAgent",
+        "command": "tmuxAgents.jumpAgent",
         "key": "ctrl+shift+alt+6",
         "mac": "cmd+shift+alt+6",
         "args": {
@@ -564,7 +567,7 @@
         }
       },
       {
-        "command": "claudeTmux.jumpAgent",
+        "command": "tmuxAgents.jumpAgent",
         "key": "ctrl+shift+alt+7",
         "mac": "cmd+shift+alt+7",
         "args": {
@@ -572,7 +575,7 @@
         }
       },
       {
-        "command": "claudeTmux.jumpAgent",
+        "command": "tmuxAgents.jumpAgent",
         "key": "ctrl+shift+alt+8",
         "mac": "cmd+shift+alt+8",
         "args": {
@@ -580,7 +583,7 @@
         }
       },
       {
-        "command": "claudeTmux.jumpAgent",
+        "command": "tmuxAgents.jumpAgent",
         "key": "ctrl+shift+alt+9",
         "mac": "cmd+shift+alt+9",
         "args": {
@@ -589,26 +592,26 @@
       }
     ],
     "configuration": {
-      "title": "AgentMux",
+      "title": "TmuxAgents",
       "properties": {
-        "claudeTmux.refreshMs": {
+        "tmuxAgents.refreshMs": {
           "type": "number",
           "default": 120,
           "minimum": 80,
           "description": "How often (ms) the side-bar mirror refreshes the tmux pane."
         },
-        "claudeTmux.claudeArgs": {
+        "tmuxAgents.claudeArgs": {
           "type": "string",
           "scope": "machine",
           "default": "--dangerously-skip-permissions --ide",
           "description": "Arguments passed to `claude` when starting or resuming a session."
         },
-        "claudeTmux.ideAutoConnect": {
+        "tmuxAgents.ideAutoConnect": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "Keep Claude sessions connected to this window's IDE (requires the Claude Code extension). Launches wait for the window's IDE to be ready, and a session left disconnected by a window reload or editor restart is reconnected by running `/ide` in it, only while it is idle with an empty prompt."
         },
-        "claudeTmux.remoteControl": {
+        "tmuxAgents.remoteControl": {
           "type": "array",
           "default": [],
           "uniqueItems": true,
@@ -621,119 +624,119 @@
           },
           "markdownDescription": "Agents that start and resume with Remote Control already on, so the session can be followed and driven from the web or mobile app. Claude gets `--remote-control \"<project> · <tab>\"`, Antigravity gets `--remote-control`. A `--remote-control` already present in the agent's own arguments is kept as is. Applies to sessions started or resumed after the change; running sessions are not restarted."
         },
-        "claudeTmux.codexArgs": {
+        "tmuxAgents.codexArgs": {
           "type": "string",
           "scope": "machine",
           "default": "--no-alt-screen",
           "description": "Arguments passed to `codex` when starting or resuming a session. `--no-alt-screen` preserves terminal scrollback."
         },
-        "claudeTmux.codexFullAccess": {
+        "tmuxAgents.codexFullAccess": {
           "type": "boolean",
           "scope": "machine",
           "default": true,
           "description": "Start and resume Codex with Full Access (`--dangerously-bypass-approvals-and-sandbox`). This disables approval prompts and sandbox protection; turn it off when working in an untrusted repository."
         },
-        "claudeTmux.codexHooks": {
+        "tmuxAgents.codexHooks": {
           "type": "boolean",
           "scope": "machine",
           "default": true,
-          "description": "Pass Codex's native lifecycle hooks (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Stop) at launch, so Codex reports working / needs input / done as ground truth instead of leaving them to screen heuristics. The hooks are passed per launch with -c and never written into your config.toml. Codex asks once to trust the hook commands (\"N hooks need review\" — press t); until you do, they stay inactive and the notify program still reports done. Requires claudeTmux.stateHooks. Needs Codex 0.147 or newer."
+          "description": "Pass Codex's native lifecycle hooks (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Stop) at launch, so Codex reports working / needs input / done as ground truth instead of leaving them to screen heuristics. The hooks are passed per launch with -c and never written into your config.toml. Codex asks once to trust the hook commands (\"N hooks need review\" — press t); until you do, they stay inactive and the notify program still reports done. Requires tmuxAgents.stateHooks. Needs Codex 0.147 or newer."
         },
-        "claudeTmux.suggestProjectInit": {
+        "tmuxAgents.suggestProjectInit": {
           "type": "boolean",
           "default": true,
-          "description": "Suggest \"AgentMux: Initialize project\" once per workspace, the first time an agent is started in a project whose AGENTS.md / CLAUDE.md has no AgentMux section. Nothing is written until you accept. The command itself is always available."
+          "description": "Suggest \"TmuxAgents: Initialize project\" once per workspace, the first time an agent is started in a project whose AGENTS.md / CLAUDE.md has no TmuxAgents section. Nothing is written until you accept. The command itself is always available."
         },
-        "claudeTmux.codexReadClaudeRules": {
+        "tmuxAgents.codexReadClaudeRules": {
           "type": "boolean",
           "scope": "machine",
           "default": true,
           "description": "Use per-launch developer instructions to make Codex recursively read every Markdown file under workspace `.claude`. The files are not modified. An explicit developer_instructions value in codexArgs takes precedence."
         },
-        "claudeTmux.opencodeArgs": {
+        "tmuxAgents.opencodeArgs": {
           "type": "string",
           "scope": "machine",
           "default": "--auto",
           "description": "Arguments passed to `opencode` when starting or resuming a session. `--auto` auto-approves permissions that are not explicitly denied; remove it to be prompted instead."
         },
-        "claudeTmux.opencodeSessionPrefix": {
+        "tmuxAgents.opencodeSessionPrefix": {
           "type": "string",
           "default": "tmux_opencode_",
           "description": "OpenCode tmux session prefix. Session = <prefix><folder name> (e.g. tmux_opencode_my-project)."
         },
-        "claudeTmux.hermesArgs": {
+        "tmuxAgents.hermesArgs": {
           "type": "string",
           "scope": "machine",
           "default": "--cli --yolo",
           "description": "Arguments passed to `hermes` (Nous Research) when starting or resuming a session. `--cli` runs the classic REPL, which keeps real tmux scrollback in the mirror; use `--tui` for the Ink terminal UI instead (an alternate-screen app, so tmux keeps no scrollback for it). `--yolo` bypasses dangerous-command approval prompts — remove it to be asked. The persistent approval policy is `approvals.mode` in ~/.hermes/config.yaml."
         },
-        "claudeTmux.hermesSessionPrefix": {
+        "tmuxAgents.hermesSessionPrefix": {
           "type": "string",
           "default": "tmux_hermes_",
           "description": "Hermes tmux session prefix. Session = <prefix><folder name> (e.g. tmux_hermes_my-project)."
         },
-        "claudeTmux.piArgs": {
+        "tmuxAgents.piArgs": {
           "type": "string",
           "scope": "machine",
           "default": "",
           "description": "Arguments passed to `pi` (Earendil) when starting or resuming a session. Empty by default, and deliberately so: pi ships no sandbox and no per-tool approval prompts, so there is no permission flag to bypass — the agent already acts freely. The one prompt pi does show is a first-run project-trust question, which decides whether to load the REPOSITORY's own .pi settings, extensions and skills; add `-a` to answer it automatically for every run, or answer it once in the pane and pi remembers the folder."
         },
-        "claudeTmux.piSessionPrefix": {
+        "tmuxAgents.piSessionPrefix": {
           "type": "string",
           "default": "tmux_pi_",
           "description": "Pi tmux session prefix. Session = <prefix><folder name> (e.g. tmux_pi_my-project)."
         },
-        "claudeTmux.antigravityArgs": {
+        "tmuxAgents.antigravityArgs": {
           "type": "string",
           "scope": "machine",
           "default": "--dangerously-skip-permissions",
           "description": "Arguments passed to `agy` (Google Antigravity) when starting or resuming a session. Antigravity exposes no state-hook mechanism, so its live state is inferred from the pane."
         },
-        "claudeTmux.antigravitySessionPrefix": {
+        "tmuxAgents.antigravitySessionPrefix": {
           "type": "string",
           "default": "tmux_agy_",
           "description": "Antigravity tmux session prefix. Session = <prefix><folder name> (e.g. tmux_agy_my-project)."
         },
-        "claudeTmux.devinArgs": {
+        "tmuxAgents.devinArgs": {
           "type": "string",
           "scope": "machine",
           "default": "",
           "description": "Arguments passed to `devin` (Cognition Devin CLI) when starting or resuming a session."
         },
-        "claudeTmux.devinSessionPrefix": {
+        "tmuxAgents.devinSessionPrefix": {
           "type": "string",
           "default": "tmux_devin_",
           "description": "Devin tmux session prefix. Session = <prefix><folder name> (e.g. tmux_devin_my-project)."
         },
-        "claudeTmux.sessionPrefix": {
+        "tmuxAgents.sessionPrefix": {
           "type": "string",
           "default": "tmux_claude_",
           "description": "tmux session name prefix. Session = <prefix><folder name> (e.g. tmux_claude_my-project)."
         },
-        "claudeTmux.codexSessionPrefix": {
+        "tmuxAgents.codexSessionPrefix": {
           "type": "string",
           "default": "tmux_codex_",
           "description": "Codex tmux session prefix. Session = <prefix><folder name> (e.g. tmux_codex_my-project)."
         },
-        "claudeTmux.scrollbackLines": {
+        "tmuxAgents.scrollbackLines": {
           "type": "number",
           "default": 1000,
           "minimum": 0,
           "maximum": 5000,
           "description": "Maximum tmux history lines captured for scrolling in the side-bar mirror."
         },
-        "claudeTmux.fontFamily": {
+        "tmuxAgents.fontFamily": {
           "type": "string",
           "scope": "machine",
           "default": "",
           "description": "Font for the mirror. Empty = inherit terminal.integrated.fontFamily (so Nerd Font / Powerline glyphs match your real terminal)."
         },
-        "claudeTmux.fontSize": {
+        "tmuxAgents.fontSize": {
           "type": "number",
           "default": 0,
           "description": "Font size for the mirror in px. 0 = inherit terminal.integrated.fontSize (fallback 12)."
         },
-        "claudeTmux.cursorStyle": {
+        "tmuxAgents.cursorStyle": {
           "type": "string",
           "scope": "machine",
           "enum": [
@@ -744,13 +747,13 @@
           "default": "block",
           "description": "Cursor shape in the mirror."
         },
-        "claudeTmux.autoResume": {
+        "tmuxAgents.autoResume": {
           "type": "boolean",
           "scope": "machine",
           "default": false,
           "description": "When the side bar opens and no Claude session is running, automatically resume the folder's most recent Claude conversation. Disabled by default so tabs only appear after an explicit start or an existing tmux session is detected."
         },
-        "claudeTmux.transport": {
+        "tmuxAgents.transport": {
           "type": "string",
           "enum": [
             "auto",
@@ -761,27 +764,27 @@
           "default": "auto",
           "description": "How tmux is driven. auto: persistent control-mode client with push notifications, falling back to a pipe-pane tap, then polling. control: control mode only. pipe: pipe-pane output tap. poll: classic polling only."
         },
-        "claudeTmux.fileLinks": {
+        "tmuxAgents.fileLinks": {
           "type": "boolean",
           "default": true,
           "description": "Detect file paths like src/foo.js:42 in the mirror and open them in the editor with Cmd/Ctrl+click."
         },
-        "claudeTmux.promptHistory": {
+        "tmuxAgents.promptHistory": {
           "type": "boolean",
           "default": true,
           "description": "Record submitted prompt lines (reconstructed from keystrokes, never from agent output) for Alt+Up recall. Stored in workspace state; clear with the 'Clear prompt history' command."
         },
-        "claudeTmux.tabSubtitles": {
-          "type": "boolean",
-          "default": false,
-          "description": "Show each tab's short description (the conversation summary the agent writes into its tmux pane title, the same text as the tab tooltip) as a second line under the tab name. Off by default; the tooltip always shows it."
-        },
-        "claudeTmux.otherWorkspaces": {
+        "tmuxAgents.tabSubtitles": {
           "type": "boolean",
           "default": true,
-          "description": "Show a footer counter of agents running in other workspaces on the same tmux server (working and waiting-for-input), with a read-only picker behind it. Also what `agentmux list --all` and the MCP `list_agents` scope `all` report. Costs one `tmux list-sessions` every 5 s while the view is visible; never captures or types into a foreign session."
+          "description": "Show each tab's short description (the conversation summary the agent writes into its tmux pane title, the same text as the tab tooltip) as a second line under the tab name. On by default; the tooltip always shows it."
         },
-        "claudeTmux.crossWorkspace": {
+        "tmuxAgents.otherWorkspaces": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a footer counter of agents running in other workspaces on the same tmux server (working and waiting-for-input), with a read-only picker behind it. Also what `tmux-agents list --all` and the MCP `list_agents` scope `all` report. Costs one `tmux list-sessions` every 5 s while the view is visible; never captures or types into a foreign session."
+        },
+        "tmuxAgents.crossWorkspace": {
           "type": "string",
           "scope": "machine",
           "enum": [
@@ -795,56 +798,56 @@
             "Reads and messages go through without asking. Still refused: targets waiting on a dialog, panes with no agent running, and more than 6 messages per sender→target pair in 10 minutes."
           ],
           "default": "ask",
-          "description": "Whether an agent in this workspace may read the terminal of, or send a message to, an agent in another workspace through `agentmux read|prompt <tmux-session>` or the MCP tools."
+          "description": "Whether an agent in this workspace may read the terminal of, or send a message to, an agent in another workspace through `tmux-agents read|prompt <tmux-session>` or the MCP tools."
         },
-        "claudeTmux.statusBarItems": {
+        "tmuxAgents.statusBarItems": {
           "type": "boolean",
           "default": true,
           "description": "Show a single status bar item for the active agent (all present agents listed in its tooltip; click to cycle focus). Off hides it entirely."
         },
-        "claudeTmux.notifyPrompts": {
+        "tmuxAgents.notifyPrompts": {
           "type": "boolean",
           "default": true,
           "description": "When a hidden or background agent asks a question, raise a notification; numbered menu options become answer buttons (always explicit, never automatic)."
         },
-        "claudeTmux.stateHooks": {
+        "tmuxAgents.stateHooks": {
           "type": "boolean",
           "scope": "machine",
           "default": true,
           "description": "Launch Claude with generated lifecycle hooks and Codex with a notify program that stamp ground-truth state (working / needs-input / done, current tool) into tmux pane options. Skipped when your own --settings or notify configuration is present."
         },
-        "claudeTmux.telemetry": {
+        "tmuxAgents.telemetry": {
           "type": "boolean",
           "default": true,
           "description": "Tail the CLIs' local JSONL transcripts for tokens, model, turn count and current tool (footer chips and status bar tooltips). Local file reads only; nothing leaves your machine."
         },
-        "claudeTmux.usageLimits": {
+        "tmuxAgents.usageLimits": {
           "type": "boolean",
           "default": true,
           "description": "Show account rate-limit bars in the footer. Sources: Codex's local rollout logs and Claude's status line payload (a no-op statusLine is added to the generated --settings only when your own Claude settings define none), plus `codexbar usage --json` when the CodexBar CLI is installed — which covers every provider it is configured for (devin, antigravity, opencode, …)."
         },
-        "claudeTmux.claudeOauthUsage": {
+        "tmuxAgents.claudeOauthUsage": {
           "type": "boolean",
           "scope": "machine",
           "default": false,
-          "description": "Opt-in: read Claude Code's local OAuth access token from ~/.claude/.credentials.json and query https://api.anthropic.com/api/oauth/usage for usage-limit bars when claudeTmux.usageLimits is enabled. Off by default; local status line data is used without touching credentials."
+          "description": "Opt-in: read Claude Code's local OAuth access token from ~/.claude/.credentials.json and query https://api.anthropic.com/api/oauth/usage for usage-limit bars when tmuxAgents.usageLimits is enabled. Off by default; local status line data is used without touching credentials."
         },
-        "claudeTmux.eventLog": {
+        "tmuxAgents.eventLog": {
           "type": "boolean",
           "default": true,
-          "description": "Record session, turn, handoff and arbiter events to .claude/agentmux/ledger.jsonl (powers the Timeline)."
+          "description": "Record session, turn, handoff and arbiter events to .claude/tmux-agents/ledger.jsonl (powers the Timeline)."
         },
-        "claudeTmux.tmuxStatusBar": {
+        "tmuxAgents.tmuxStatusBar": {
           "type": "boolean",
           "default": true,
-          "description": "Set the agent session's tmux status-right to show AgentMux facts (agent, live state, current tool) for anyone attached in a real terminal."
+          "description": "Set the agent session's tmux status-right to show TmuxAgents facts (agent, live state, current tool) for anyone attached in a real terminal."
         },
-        "claudeTmux.fileChannel": {
+        "tmuxAgents.fileChannel": {
           "type": "boolean",
           "default": true,
-          "description": "Exchange handoff briefings and arbiter answers through .claude/agentmux/ files instead of pasting/scraping the terminal (pane markers remain the automatic fallback). .claude stays the only coordination medium between the agents."
+          "description": "Exchange handoff briefings and arbiter answers through .claude/tmux-agents/ files instead of pasting/scraping the terminal (pane markers remain the automatic fallback). .claude stays the only coordination medium between the agents."
         },
-        "claudeTmux.busDeliverReplies": {
+        "tmuxAgents.busDeliverReplies": {
           "type": "string",
           "scope": "machine",
           "enum": [
@@ -860,33 +863,33 @@
           "default": "notify",
           "description": "What happens when a cloud agent (duet, dots, muse) answers a request sent over agent-bus from one of this window's agents. Only the reply's id and one-line summary are typed into the session; the agent claims the content itself with the agent-bus skill. Has no effect unless agent-bus is configured."
         },
-        "claudeTmux.arbiterTimeoutSeconds": {
+        "tmuxAgents.arbiterTimeoutSeconds": {
           "type": "number",
           "default": 180,
           "minimum": 15,
           "maximum": 1800,
           "description": "Default timeout in seconds for Arbiter rounds when waiting for participating agents to return marked answers (15–1800s). Can also be adjusted per round in the Arbiter dialog."
         },
-        "claudeTmux.handoffDiffChars": {
+        "tmuxAgents.handoffDiffChars": {
           "type": "number",
           "default": 6000,
           "minimum": 0,
           "maximum": 60000,
           "description": "Include up to this many characters of real diff hunks (git diff --unified=1) in the handoff briefing. 0 disables the hunks section."
         },
-        "claudeTmux.handoffTodoFile": {
+        "tmuxAgents.handoffTodoFile": {
           "type": "string",
           "scope": "machine",
           "default": "tasks/todo.md",
           "description": "Workspace-relative task file whose content (capped) is included in handoff briefings. Empty disables."
         },
-        "claudeTmux.handoffVerifyCommand": {
+        "tmuxAgents.handoffVerifyCommand": {
           "type": "string",
           "scope": "machine",
           "default": "",
           "description": "Optional command (e.g. 'npm run check') executed once at handoff-draft time, in the workspace, with a 60s timeout; its output tail is included in the briefing. Requires a trusted workspace. Empty disables."
         },
-        "claudeTmux.ansiPalette": {
+        "tmuxAgents.ansiPalette": {
           "type": "string",
           "enum": [
             "theme",
@@ -899,11 +902,11 @@
           ],
           "description": "Which palette the mirror uses for ANSI colours."
         },
-        "claudeTmux.detectionRules": {
+        "tmuxAgents.detectionRules": {
           "type": "object",
           "scope": "machine",
           "default": {},
-          "markdownDescription": "Per-agent detection rules used when an agent reports no lifecycle state. Keys are agent ids (claude, codex, opencode, hermes, pi, antigravity, devin, or the id of any `claudeTmux.customAgents` entry). Each agent may set `needsInput`, `working` and `hold`; the same keys nested under `title` are matched against the pane title instead and are evaluated first.\n\nAn entry is a case-insensitive regular expression, an array of expressions that must **all** match, or `{ \"region\": \"foot\", \"match\": \"...\" }` to match somewhere other than the list default. Regions: `body` (the last 12 lines minus the prompt box — the default for needsInput, and what stops your own typing from reading as the agent asking), `tail` (the last 12 lines, default for working and hold), `foot` (the last 5 lines, i.e. the mode/status line), `head` (the first 20 lines), `prompt` (the prompt box), `dialog` (below the last rule the TUI drew), `screen`, `title`.\n\nA `hold` rule freezes the status instead of setting one — that is how a transcript viewer or a settings picker stops the decay timer from walking a working agent down to idle. A provided array REPLACES the built-in list, so `[]` disables a noisy rule. Run **AgentMux: Explain the active agent's state** to see every loaded rule and which one matched.",
+          "markdownDescription": "Per-agent detection rules used when an agent reports no lifecycle state. Keys are agent ids (claude, codex, opencode, hermes, pi, antigravity, devin, or the id of any `tmuxAgents.customAgents` entry). Each agent may set `needsInput`, `working` and `hold`; the same keys nested under `title` are matched against the pane title instead and are evaluated first.\n\nAn entry is a case-insensitive regular expression, an array of expressions that must **all** match, or `{ \"region\": \"foot\", \"match\": \"...\" }` to match somewhere other than the list default. Regions: `body` (the last 12 lines minus the prompt box — the default for needsInput, and what stops your own typing from reading as the agent asking), `tail` (the last 12 lines, default for working and hold), `foot` (the last 5 lines, i.e. the mode/status line), `head` (the first 20 lines), `prompt` (the prompt box), `dialog` (below the last rule the TUI drew), `screen`, `title`.\n\nA `hold` rule freezes the status instead of setting one — that is how a transcript viewer or a settings picker stops the decay timer from walking a working agent down to idle. A provided array REPLACES the built-in list, so `[]` disables a noisy rule. Run **TmuxAgents: Explain the active agent's state** to see every loaded rule and which one matched.",
           "additionalProperties": {
             "type": "object",
             "properties": {
@@ -938,7 +941,7 @@
             }
           }
         },
-        "claudeTmux.enabledAgents": {
+        "tmuxAgents.enabledAgents": {
           "type": "array",
           "default": [
             "claude",
@@ -948,7 +951,7 @@
             "devin"
           ],
           "uniqueItems": true,
-          "markdownDescription": "Which built-in agents AgentMux shows and manages. Every enabled agent gets a tab, presence probing and status reporting; an agent left off the list is invisible everywhere — no tab, no status bar entry, no prompts. Hermes and pi are off by default because their CLIs are often not installed; add them here to bring their tabs back. Tab order follows the built-in order below, not the order written here, and free-mode agents from `claudeTmux.customAgents` are always shown. Changing this needs a window reload; an empty list (or one containing no known agent) falls back to the default. Old tmux sessions of a disabled agent are not killed — **Clean up this project's leftover tmux sessions** still finds them.",
+          "markdownDescription": "Which built-in agents TmuxAgents shows and manages. Every enabled agent gets a tab, presence probing and status reporting; an agent left off the list is invisible everywhere — no tab, no status bar entry, no prompts. Hermes and pi are off by default because their CLIs are often not installed; add them here to bring their tabs back. Tab order follows the built-in order below, not the order written here, and free-mode agents from `tmuxAgents.customAgents` are always shown. Changing this needs a window reload; an empty list (or one containing no known agent) falls back to the default. Old tmux sessions of a disabled agent are not killed — **Clean up this project's leftover tmux sessions** still finds them.",
           "items": {
             "type": "string",
             "enum": [
@@ -971,11 +974,11 @@
             ]
           }
         },
-        "claudeTmux.customAgents": {
+        "tmuxAgents.customAgents": {
           "type": "array",
           "scope": "machine",
           "default": [],
-          "markdownDescription": "Free mode — extra agent tabs declared here instead of shipped in a release. Two shapes:\n\n- **Launch** `{ \"id\": \"aider\", \"label\": \"Aider\", \"command\": \"aider\", \"args\": \"--yes\" }` — AgentMux manages it exactly like a built-in agent: its own tmux session, presence, status, input, handoffs, arbiter and cleanup.\n- **Mirror** `{ \"id\": \"build\", \"label\": \"Build\", \"session\": \"my-build-loop\" }` — the tab mirrors a tmux session **you** started. AgentMux never creates, restarts or cleans up such a session; it only shows it and types into it, and it is the one kind of tab not tied to the workspace root.\n\nA mirror added from the UI (**AgentMux: Mirror an existing tmux session (free mode)…** or the ＋ menu) is remembered in this window only — stored in workspace state, so it can never appear in your other windows. A `session` entry written here by hand follows the setting's scope: in user settings it is shared by every window, which is the deliberate way to mirror the same session everywhere. Changes take effect after a window reload. Max 12 entries.",
+          "markdownDescription": "Free mode — extra agent tabs declared here instead of shipped in a release. Two shapes:\n\n- **Launch** `{ \"id\": \"aider\", \"label\": \"Aider\", \"command\": \"aider\", \"args\": \"--yes\" }` — TmuxAgents manages it exactly like a built-in agent: its own tmux session, presence, status, input, handoffs, arbiter and cleanup.\n- **Mirror** `{ \"id\": \"build\", \"label\": \"Build\", \"session\": \"my-build-loop\" }` — the tab mirrors a tmux session **you** started. TmuxAgents never creates, restarts or cleans up such a session; it only shows it and types into it, and it is the one kind of tab not tied to the workspace root.\n\nA mirror added from the UI (**TmuxAgents: Mirror an existing tmux session (free mode)…** or the ＋ menu) is remembered in this window only — stored in workspace state, so it can never appear in your other windows. A `session` entry written here by hand follows the setting's scope: in user settings it is shared by every window, which is the deliberate way to mirror the same session everywhere. Changes take effect after a window reload. Max 12 entries.",
           "items": {
             "type": "object",
             "required": [
@@ -993,7 +996,7 @@
               },
               "command": {
                 "type": "string",
-                "description": "Command AgentMux runs in a tmux session it creates and manages. Omit when using \"session\"."
+                "description": "Command TmuxAgents runs in a tmux session it creates and manages. Omit when using \"session\"."
               },
               "args": {
                 "type": "string",
@@ -1001,7 +1004,7 @@
               },
               "session": {
                 "type": "string",
-                "description": "Free mode: the exact name of an EXISTING tmux session to mirror. AgentMux never creates, restarts or cleans it up. Cannot contain spaces, ':' or '.' (tmux target syntax)."
+                "description": "Free mode: the exact name of an EXISTING tmux session to mirror. TmuxAgents never creates, restarts or cleans it up. Cannot contain spaces, ':' or '.' (tmux target syntax)."
               },
               "sessionPrefix": {
                 "type": "string",
@@ -1009,7 +1012,7 @@
               },
               "pane": {
                 "type": "string",
-                "description": "Case-insensitive regular expression matched against the pane's running command, so an instance you started outside AgentMux is adopted. Defaults to the command name."
+                "description": "Case-insensitive regular expression matched against the pane's running command, so an instance you started outside TmuxAgents is adopted. Defaults to the command name."
               },
               "installCmd": {
                 "type": "string",
@@ -1031,7 +1034,7 @@
               },
               "detection": {
                 "type": "object",
-                "description": "Screen detection rules for this agent, same shape as claudeTmux.detectionRules.",
+                "description": "Screen detection rules for this agent, same shape as tmuxAgents.detectionRules.",
                 "properties": {
                   "needsInput": {
                     "type": "array",
@@ -1064,22 +1067,22 @@
             }
           }
         },
-        "claudeTmux.worktrees": {
+        "tmuxAgents.worktrees": {
           "type": "boolean",
           "default": false,
-          "description": "Start each agent in its own isolated Git worktree (.agentmux/worktrees/<agent>) on branch agent/<agent> to prevent multi-agent file write collisions."
+          "description": "Start each agent in its own isolated Git worktree (.tmux-agents/worktrees/<agent>) on branch agent/<agent> to prevent multi-agent file write collisions."
         },
-        "claudeTmux.notifyDone": {
+        "tmuxAgents.notifyDone": {
           "type": "boolean",
           "default": true,
           "description": "Show a notification when an agent finishes work in the background while its tab is not active or the sidebar is hidden."
         },
-        "claudeTmux.killOnExit": {
+        "tmuxAgents.killOnExit": {
           "type": "boolean",
           "default": false,
-          "description": "Automatically kill an AgentMux-managed tmux session when its agent exits back to an idle shell, provided the session has a single window and no external terminal is attached. Off by default (you can still kill the leftover session from the stop notification or cleanup commands)."
+          "description": "Automatically kill an TmuxAgents-managed tmux session when its agent exits back to an idle shell, provided the session has a single window and no external terminal is attached. Off by default (you can still kill the leftover session from the stop notification or cleanup commands)."
         },
-        "claudeTmux.restoreAfterReboot": {
+        "tmuxAgents.restoreAfterReboot": {
           "type": "string",
           "scope": "machine",
           "enum": [
@@ -1093,7 +1096,7 @@
             "After a host restart, restore them without asking. If only the tmux server stopped, ask."
           ],
           "default": "off",
-          "description": "Bring this workspace's agent sessions back after the host restarts. tmux keeps nothing across a reboot, so AgentMux records which sessions it runs here (name, folder, tab label, conversation) and creates them again the next time the side bar opens, each agent resuming its conversation where its CLI supports that. Scrollback, an unsent draft and work in progress are not recovered. Mirrored (free mode) sessions are never restored."
+          "description": "Bring this workspace's agent sessions back after the host restarts. tmux keeps nothing across a reboot, so TmuxAgents records which sessions it runs here (name, folder, tab label, conversation) and creates them again the next time the side bar opens, each agent resuming its conversation where its CLI supports that. Scrollback, an unsent draft and work in progress are not recovered. Mirrored (free mode) sessions are never restored."
         }
       }
     }

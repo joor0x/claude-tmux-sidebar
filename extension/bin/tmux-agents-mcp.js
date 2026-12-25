@@ -23,12 +23,12 @@ function isOwnedSocket(sockPath) {
 }
 
 function findSocketPath() {
-  if (process.env.AGENTMUX_SOCK && isOwnedSocket(process.env.AGENTMUX_SOCK)) {
-    return process.env.AGENTMUX_SOCK;
+  if (process.env.TMUX_AGENTS_SOCK && isOwnedSocket(process.env.TMUX_AGENTS_SOCK)) {
+    return process.env.TMUX_AGENTS_SOCK;
   }
   let dir = process.cwd();
   while (dir && dir !== path.dirname(dir)) {
-    const p = path.join(dir, '.claude', 'agentmux', 'agentmux.sock');
+    const p = path.join(dir, '.claude', 'tmux-agents', 'tmux-agents.sock');
     if (fs.existsSync(p)) {
       try {
         if (!fs.lstatSync(p).isSymbolicLink()) {
@@ -42,13 +42,13 @@ function findSocketPath() {
   const os = require('os');
   const uid = typeof process.getuid === 'function' ? process.getuid() : null;
   const searchDirs = [];
-  if (process.env.XDG_RUNTIME_DIR) searchDirs.push(path.join(process.env.XDG_RUNTIME_DIR, 'agentmux'));
-  if (uid != null) searchDirs.push(path.join(os.tmpdir(), `agentmux-${uid}`));
+  if (process.env.XDG_RUNTIME_DIR) searchDirs.push(path.join(process.env.XDG_RUNTIME_DIR, 'tmux-agents'));
+  if (uid != null) searchDirs.push(path.join(os.tmpdir(), `tmux-agents-${uid}`));
   searchDirs.push(os.tmpdir());
   for (const base of searchDirs) {
     try {
       const files = fs.readdirSync(base)
-        .filter((f) => f.startsWith('agentmux-') && f.endsWith('.sock'))
+        .filter((f) => f.startsWith('tmux-agents-') && f.endsWith('.sock'))
         .map((f) => path.join(base, f))
         .filter(isOwnedSocket);
       if (files.length) {
@@ -64,7 +64,7 @@ function queryIpc(req) {
   return new Promise((resolve, reject) => {
     const sockPath = findSocketPath();
     if (!sockPath) {
-      return reject(new Error('AgentMux socket not found. Make sure VS Code with AgentMux is open.'));
+      return reject(new Error('TmuxAgents socket not found. Make sure VS Code with TmuxAgents is open.'));
     }
 
     const client = net.createConnection(sockPath, () => {
@@ -89,7 +89,7 @@ function queryIpc(req) {
 
     client.on('error', (err) => {
       if (err.code === 'ECONNREFUSED' || err.code === 'ENOENT') {
-        reject(new Error('Cannot connect to AgentMux: server is not active or socket is stale. Please make sure VS Code is open.'));
+        reject(new Error('Cannot connect to TmuxAgents: server is not active or socket is stale. Please make sure VS Code is open.'));
       } else {
         reject(err);
       }
@@ -100,7 +100,7 @@ function queryIpc(req) {
 const TOOLS = [
   {
     name: 'list_agents',
-    description: 'List all active coding agents in AgentMux and their live lifecycle status (idle, working, blocked, done). Only agents enabled in claudeTmux.enabledAgents are managed; a disabled agent is not listed and cannot be prompted.',
+    description: 'List all active coding agents in TmuxAgents and their live lifecycle status (idle, working, blocked, done). Only agents enabled in tmuxAgents.enabledAgents are managed; a disabled agent is not listed and cannot be prompted.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -236,7 +236,7 @@ rl.on('line', async (line) => {
       result: {
         protocolVersion: '2024-11-05',
         capabilities: { tools: {} },
-        serverInfo: { name: 'agentmux-mcp', version: EXTENSION_VERSION },
+        serverInfo: { name: 'tmux-agents-mcp', version: EXTENSION_VERSION },
       },
     };
     process.stdout.write(JSON.stringify(res) + '\n');

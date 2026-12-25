@@ -123,7 +123,7 @@ def cmd_push(args):
         value = getattr(args, key)
         if value:
             payload[key] = value
-    # Where the answer should come back to: AgentMux routes a reply to the tmux
+    # Where the answer should come back to: TmuxAgents routes a reply to the tmux
     # session that asked.
     session = tmux_session()
     if session:

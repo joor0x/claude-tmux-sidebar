@@ -1,4 +1,4 @@
-// ClaudeTmuxView: the webview provider behind the AgentMux view. This file holds the
+// TmuxAgentsView: the webview provider behind the TmuxAgents view. This file holds the
 // constructor, instance bookkeeping and message routing; the rest of the class is in the sibling
 // files, installed on the prototype at the bottom.
 
@@ -24,7 +24,7 @@ const { TranscriptTail, EventLog } = require('../telemetry');
 // refreshes it every ~900ms, so entries are normally always fresh.
 const SESSION_CACHE_TTL_MS = 3000;
 
-class ClaudeTmuxView {
+class TmuxAgentsView {
   constructor(context) {
     this.context = context;
     this.view = null;
@@ -38,7 +38,7 @@ class ClaudeTmuxView {
     this.sessionCache = {};
     this.tails = {};
     this.initInstances();
-    const savedAgent = context.workspaceState.get('claudeTmux.activeAgent');
+    const savedAgent = context.workspaceState.get('tmuxAgents.activeAgent');
     this.activeAgent = this.hasInstance(savedAgent) ? savedAgent : (AGENT_IDS[0] || 'claude');
     this.unseen = 0;   // changes seen while the view was hidden (badge count)
     this._lastHiddenTickAt = 0;
@@ -228,7 +228,7 @@ class ClaudeTmuxView {
     if (!cwd) return false;
     const listed = await tmux([
       'list-sessions', '-F',
-      '#{session_name}\t#{session_path}\t#{@agentmux_agent_type}\t#{@agentmux_instance}\t#{@agentmux_label}\t#{@agentmux_root}',
+      '#{session_name}\t#{session_path}\t#{@tmux_agents_agent_type}\t#{@tmux_agents_instance}\t#{@tmux_agents_label}\t#{@tmux_agents_root}',
     ], TMUX_PROBE_TIMEOUT_MS);
     if (!listed.ok || !listed.out.trim()) return false;
     const mirrored = mirroredSessionNames();
@@ -241,7 +241,7 @@ class ClaudeTmuxView {
     for (const line of listed.out.split('\n')) {
       if (!line.trim()) continue;
       const [name, sessionPath = '', explicitType = '', explicitInstance = '', explicitLabel = '', rootStamp = ''] = line.split('\t');
-      if (!name || name.startsWith('_agentmux_ctl_') || mirrored.has(name)) continue;
+      if (!name || name.startsWith('_tmux_agents_ctl_') || mirrored.has(name)) continue;
       if (!isWorkspacePath(sessionPath, cwd, rootStamp.trim())) continue;
       // A stamped session away from the root is a subfolder session: the
       // folder it runs in is read back from tmux, so it survives a reload.
@@ -314,7 +314,7 @@ class ClaudeTmuxView {
     const subCwd = folder && normalizedPath(folder) !== normalizedPath(cwd) ? folder : null;
     if (subCwd && !isInsideWorkspace(subCwd, cwd)) return null;
     await this.discoverWorkspaceSessions();
-    const listed = await tmux(['list-sessions', '-F', '#{session_name}\t#{session_path}\t#{@agentmux_root}'], TMUX_PROBE_TIMEOUT_MS);
+    const listed = await tmux(['list-sessions', '-F', '#{session_name}\t#{session_path}\t#{@tmux_agents_root}'], TMUX_PROBE_TIMEOUT_MS);
     const allSessions = new Map();
     const stamps = new Map();
     if (listed.ok && listed.out) {
@@ -397,7 +397,7 @@ class ClaudeTmuxView {
         canSelectMany: false,
         defaultUri: base,
         openLabel: 'Start agent here',
-        title: 'AgentMux: folder to start the agent in',
+        title: 'TmuxAgents: folder to start the agent in',
       });
       folder = picked?.[0]?.fsPath || '';
       if (!folder) return;
@@ -420,7 +420,7 @@ class ClaudeTmuxView {
     if (!type) return;
     // From the Explorer the side bar may not even be open yet: show where the
     // new tab is about to appear.
-    try { await vscode.commands.executeCommand('claudeTmux.view.focus'); } catch { /* view not available */ }
+    try { await vscode.commands.executeCommand('tmuxAgents.view.focus'); } catch { /* view not available */ }
     return this.startNewSession(type, folder);
   }
 
@@ -471,13 +471,13 @@ class ClaudeTmuxView {
     const s = this.sessionCache[id]?.name || inst.tmuxTarget || await this.sessionNameForInstance(id);
     if (s) {
       if (inst.customLabel) {
-        await tmux(['set-option', '-t', s, '@agentmux_label', inst.customLabel]);
+        await tmux(['set-option', '-t', s, '@tmux_agents_label', inst.customLabel]);
       } else {
-        await tmux(['set-option', '-u', '-t', s, '@agentmux_label']);
+        await tmux(['set-option', '-u', '-t', s, '@tmux_agents_label']);
       }
       if (cfg().get('tmuxStatusBar') !== false) {
         await tmux(['set-option', '-t', s, 'status-right',
-          ` AgentMux · ${escapeTmuxFormat(this.instanceLabel(id))}#{?@agentmux_state, · #{@agentmux_state},}#{?@agentmux_tool, · #{@agentmux_tool},} `]);
+          ` TmuxAgents · ${escapeTmuxFormat(this.instanceLabel(id))}#{?@tmux_agents_state, · #{@tmux_agents_state},}#{?@tmux_agents_tool, · #{@tmux_agents_tool},} `]);
       }
     }
     this.postAgents();
@@ -676,7 +676,7 @@ class ClaudeTmuxView {
     state.historyMode = false;
     state.historyPending = false;
     this.resetLiveFrame(agent);
-    this.context.workspaceState.update('claudeTmux.activeAgent', agent);
+    this.context.workspaceState.update('tmuxAgents.activeAgent', agent);
     this.clearBadge();
     this.postActiveAgent();
     this.postAgents();
@@ -744,11 +744,11 @@ for (const methods of [
   require('./html'),
 ]) {
   for (const [name, value] of Object.entries(methods)) {
-    if (Object.prototype.hasOwnProperty.call(ClaudeTmuxView.prototype, name)) {
-      throw new Error(`ClaudeTmuxView.${name} is defined twice`);
+    if (Object.prototype.hasOwnProperty.call(TmuxAgentsView.prototype, name)) {
+      throw new Error(`TmuxAgentsView.${name} is defined twice`);
     }
-    Object.defineProperty(ClaudeTmuxView.prototype, name, { value, writable: true, configurable: true, enumerable: false });
+    Object.defineProperty(TmuxAgentsView.prototype, name, { value, writable: true, configurable: true, enumerable: false });
   }
 }
 
-module.exports = { ClaudeTmuxView };
+module.exports = { TmuxAgentsView };

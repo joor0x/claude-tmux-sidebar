@@ -1,17 +1,17 @@
 'use strict';
 
-// agent-bus: asynchronous messages between the local agents AgentMux runs in
+// agent-bus: asynchronous messages between the local agents TmuxAgents runs in
 // tmux (claude, codex, agy) and cloud agents (duet, dots, muse), through the small
 // Worker in ../../worker. This module is deliberately self-contained: it reads
 // ~/.config/agent-bus/config.json, talks HTTPS with the built-in fetch, and
-// touches the rest of AgentMux through exactly one call, provider.sendToAgent.
+// touches the rest of TmuxAgents through exactly one call, provider.sendToAgent.
 // With no config file it stays silent: no status bar items, no polling, and the
 // two commands only explain how to set it up.
 //
 // The way back: a request sent from here records which tmux session asked
 // (payload.origin.session, which the Worker copies onto the reply). When the
 // reply shows up in the inbox it is offered to, or typed into, that session,
-// depending on claudeTmux.busDeliverReplies.
+// depending on tmuxAgents.busDeliverReplies.
 
 const vscode = require('vscode');
 const fs = require('fs');
@@ -25,12 +25,12 @@ const BUS_BODY_MAX = 7000;        // leaves room for the other fields and JSON e
 const BUS_TIMEOUT_MS = 10000;
 const BUS_POLL_MS = 60000;
 const BUS_CLOUD_AGENTS = ['duet', 'dots', 'muse'];
-// Bus name -> AgentMux agent type. Antigravity's CLI, and its bus name, is agy.
+// Bus name -> TmuxAgents agent type. Antigravity's CLI, and its bus name, is agy.
 const BUS_LOCAL_AGENTS = { claude: 'claude', codex: 'codex', agy: 'antigravity' };
 const BUS_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const BUS_REPLY_MODES = ['manual', 'notify', 'auto'];
-const BUS_SENT_KEY = 'agentmux.busSent';         // requests sent from this workspace, awaiting an answer
-const BUS_HANDLED_KEY = 'agentmux.busHandled';   // replies already handed to a session: { id: timestamp }
+const BUS_SENT_KEY = 'tmuxAgents.busSent';         // requests sent from this workspace, awaiting an answer
+const BUS_HANDLED_KEY = 'tmuxAgents.busHandled';   // replies already handed to a session: { id: timestamp }
 const BUS_SENT_MAX = 20;
 const BUS_STATUS_MAX = 5;                         // sent requests looked up per poll
 const BUS_KEEP_MS = 7 * 24 * 3600 * 1000;
@@ -137,7 +137,7 @@ function busInjectionText(message) {
 // ---- the way back: requests sent from here and the replies to them ---------------
 
 function busReplyMode() {
-  const mode = vscode.workspace.getConfiguration('claudeTmux').get('busDeliverReplies');
+  const mode = vscode.workspace.getConfiguration('tmuxAgents').get('busDeliverReplies');
   return BUS_REPLY_MODES.includes(mode) ? mode : 'notify';
 }
 
@@ -241,7 +241,7 @@ async function busProcessReplies(provider, messages, mode = busReplyMode()) {
       if (!busOffered.has(message.id)) {
         busOffered.add(message.id);
         vscode.window.showInformationMessage(
-          `AgentMux: ${message.sender} replied: "${busOneLine(message.summary)}". It will be handed to ${label} when it is back at the prompt.`
+          `TmuxAgents: ${message.sender} replied: "${busOneLine(message.summary)}". It will be handed to ${label} when it is back at the prompt.`
         );
       }
       continue;
@@ -252,13 +252,13 @@ async function busProcessReplies(provider, messages, mode = busReplyMode()) {
     const action = `Hand to ${label}`;
     // Not awaited: a notification left open must not stall the poll.
     Promise.resolve(vscode.window.showInformationMessage(
-      `AgentMux: ${message.sender} replied: "${busOneLine(message.summary)}"`, action, 'Later'
+      `TmuxAgents: ${message.sender} replied: "${busOneLine(message.summary)}"`, action, 'Later'
     )).then(async (choice) => {
       if (choice !== action) return;
       const result = await busDeliverReply(provider, message, agent);
       if (!result?.ok) {
         vscode.window.showWarningMessage(
-          `AgentMux: could not hand the reply to ${label} (${result?.message || result?.reason || 'unknown'}). It is still in the agent-bus inbox.`
+          `TmuxAgents: could not hand the reply to ${label} (${result?.message || result?.reason || 'unknown'}). It is still in the agent-bus inbox.`
         );
       }
     }).catch(() => {});
@@ -298,7 +298,7 @@ async function busCheckSent(provider, config) {
     if (message?.status === 'done' || message?.status === 'failed') {
       changed = true;
       vscode.window.showInformationMessage(
-        `AgentMux: ${entry.target} closed "${busOneLine(entry.summary)}" as ${message.status} without a reply.`
+        `TmuxAgents: ${entry.target} closed "${busOneLine(entry.summary)}" as ${message.status} without a reply.`
       );
       continue;
     }
@@ -311,7 +311,7 @@ async function busCheckSent(provider, config) {
 
 function busNotConfigured() {
   vscode.window.showInformationMessage(
-    `AgentMux: agent-bus is not configured. Create ${busConfigPath()} with {"url": "https://…", "token": "…"}.`
+    `TmuxAgents: agent-bus is not configured. Create ${busConfigPath()} with {"url": "https://…", "token": "…"}.`
   );
 }
 
@@ -359,11 +359,11 @@ async function busSendCommand(provider) {
     await busRememberSent(provider, { id: sent?.id, target, summary, agent: origin?.agent });
     const back = origin && busReplyMode() !== 'manual' ? ` The reply comes back to ${provider.instanceLabel(origin.agent)}.` : '';
     vscode.window.showInformationMessage(
-      `AgentMux: sent to ${target}${truncated ? ` (selection cut to ${BUS_BODY_MAX} characters)` : ''}.${back}`
+      `TmuxAgents: sent to ${target}${truncated ? ` (selection cut to ${BUS_BODY_MAX} characters)` : ''}.${back}`
     );
     return { ok: true, id: sent?.id, target };
   } catch (error) {
-    vscode.window.showErrorMessage(`AgentMux: agent-bus send failed: ${error.message}`);
+    vscode.window.showErrorMessage(`TmuxAgents: agent-bus send failed: ${error.message}`);
     return { ok: false, reason: 'request-failed' };
   }
 }
@@ -376,11 +376,11 @@ async function busCheckInboxCommand(provider) {
   try {
     messages = await busInbox(config);
   } catch (error) {
-    vscode.window.showErrorMessage(`AgentMux: agent-bus inbox failed: ${error.message}`);
+    vscode.window.showErrorMessage(`TmuxAgents: agent-bus inbox failed: ${error.message}`);
     return { ok: false, reason: 'request-failed' };
   }
   if (!messages.length) {
-    vscode.window.showInformationMessage('AgentMux: no pending agent-bus messages.');
+    vscode.window.showInformationMessage('TmuxAgents: no pending agent-bus messages.');
     return { ok: true, count: 0 };
   }
 
@@ -401,7 +401,7 @@ async function busCheckInboxCommand(provider) {
     .filter((id) => provider.agentState[id]?.present && localTypes.includes(provider.instances.get(id)?.agentType))
     .sort((a, b) => (provider.instances.get(b).agentType === wantedType) - (provider.instances.get(a).agentType === wantedType));
   if (!running.length) {
-    vscode.window.showWarningMessage('AgentMux: no running Claude, Codex or Antigravity session to hand the message to.');
+    vscode.window.showWarningMessage('TmuxAgents: no running Claude, Codex or Antigravity session to hand the message to.');
     return { ok: false, reason: 'not-running', count: messages.length };
   }
   const session = await vscode.window.showQuickPick(running.map((id) => ({
@@ -417,7 +417,7 @@ async function busCheckInboxCommand(provider) {
   if (result?.ok && message.reply_to) await busMarkHandled(provider, message.id); // not offered again by the poll
   if (!result?.ok) {
     vscode.window.showWarningMessage(
-      `AgentMux: could not hand the message to ${session.label} (${result?.message || result?.reason || 'unknown'}).`
+      `TmuxAgents: could not hand the message to ${session.label} (${result?.message || result?.reason || 'unknown'}).`
     );
   }
   return { ...result, id: message.id, count: messages.length };
@@ -437,13 +437,13 @@ function registerAgentBus(context, provider) {
     if (!config) { hideItems(); return; }
     if (!sendItem) {
       sendItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 61);
-      sendItem.name = 'AgentMux: Send to Cloud';
+      sendItem.name = 'TmuxAgents: Send to Cloud';
       sendItem.text = '$(cloud-upload)';
       sendItem.tooltip = 'Send to Cloud (agent-bus): message duet, dots or muse';
-      sendItem.command = 'agentmux.busSend';
+      sendItem.command = 'tmuxAgents.busSend';
       inboxItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 60);
-      inboxItem.name = 'AgentMux: agent-bus inbox';
-      inboxItem.command = 'agentmux.busCheckInbox';
+      inboxItem.name = 'TmuxAgents: agent-bus inbox';
+      inboxItem.command = 'tmuxAgents.busCheckInbox';
       inboxItem.text = '$(inbox) –';
       context.subscriptions.push(sendItem, inboxItem);
     }
@@ -463,7 +463,7 @@ function registerAgentBus(context, provider) {
         for (const entry of await busCheckSent(provider, config)) {
           lines.push(`Waiting on ${entry.target} (${entry.status}): ${busOneLine(entry.summary).slice(0, 80)}`);
         }
-      } catch (error) { console.error('AgentMux: agent-bus replies:', error); }
+      } catch (error) { console.error('TmuxAgents: agent-bus replies:', error); }
       inboxItem.tooltip = lines.join('\n');
       inboxItem.backgroundColor = undefined;
     } catch (error) {
@@ -483,12 +483,12 @@ function registerAgentBus(context, provider) {
     // A reply that arrived while the window was in the background is picked up
     // as soon as the user comes back, not up to a minute later.
     vscode.window.onDidChangeWindowState?.((state) => { if (state?.focused) refresh(); }) || { dispose: () => {} },
-    vscode.commands.registerCommand('agentmux.busSend', async () => {
+    vscode.commands.registerCommand('tmuxAgents.busSend', async () => {
       const result = await busSendCommand(provider);
       refresh();
       return result;
     }),
-    vscode.commands.registerCommand('agentmux.busCheckInbox', async () => {
+    vscode.commands.registerCommand('tmuxAgents.busCheckInbox', async () => {
       const result = await busCheckInboxCommand(provider);
       refresh();
       return result;

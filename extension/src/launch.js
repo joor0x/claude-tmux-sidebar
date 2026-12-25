@@ -11,7 +11,7 @@ const {
   BUILTIN_AGENTS, AGENTS, parseInstanceId, agentTypeOf, agentSpec, normalizedWorkspace,
 } = require('./agents');
 
-// Remote Control at launch (claudeTmux.remoteControl lists the agent types).
+// Remote Control at launch (tmuxAgents.remoteControl lists the agent types).
 // Only agents whose CLI has a per-session flag carry `remoteControl` in the
 // registry; a listed agent without one is ignored. An explicit flag in the
 // user's own args wins: it is never added twice.
@@ -49,7 +49,7 @@ function launchArgs(agent, cwd = '') {
 // agent: a Node CLI shows up as `node`, Hermes as `python`, and some Claude Code
 // builds report their own version string as the command. Treating an
 // interpreter name as an agent would claim every node/python process running in
-// the workspace — `npm run dev` would appear as an agent tab AgentMux types
+// the workspace — `npm run dev` would appear as an agent tab TmuxAgents types
 // into — so interpreters count as UNIDENTIFIED and only the pane title, which a
 // TUI sets deliberately, is allowed to resolve them.
 const GENERIC_INTERPRETERS = new Set(['node', 'python', 'python3', 'bun', 'deno', 'ruby']);
@@ -60,7 +60,7 @@ function looksLikeVersionString(value) {
 }
 
 // Does a pane already running something look like this agent, even though we
-// did not launch it (so it carries no @claude_tmux_agent marker)?
+// did not launch it (so it carries no @tmux_agents_agent marker)?
 function paneLooksLikeAgent(agent, command, title = '') {
   const spec = agentSpec(agent);
   if (!spec) return false;
@@ -73,7 +73,7 @@ function paneLooksLikeAgent(agent, command, title = '') {
 }
 
 // Everything that must match for "this is still the exact process I validated":
-// the session's creation stamp, the launch generation AgentMux stamped on it,
+// the session's creation stamp, the launch generation TmuxAgents stamped on it,
 // the pane's shell pid and the tmux server's. A handoff briefing must never be
 // pasted into a pane that merely reuses the name — session_created has
 // one-second resolution and an adopted agent carries no generation at all, so
@@ -106,7 +106,7 @@ function isShellCommand(command) {
 async function agentSessionInfo(agent, name) {
   const result = await tmux([
     'display-message', '-p', '-t', tmuxPaneTarget(name),
-    '#{session_path}\t#{@claude_tmux_agent}\t#{@claude_tmux_running}\t#{pane_current_command}\t#{session_created}\t#{@claude_tmux_generation}\t#{@agentmux_state}\t#{@agentmux_tool}\t#{@agentmux_session_id}\t#{pane_pid}\t#{pid}\t#{pane_in_mode}\t#{pane_mode}\t#{@agentmux_root}\t#{pane_title}',
+    '#{session_path}\t#{@tmux_agents_agent}\t#{@tmux_agents_running}\t#{pane_current_command}\t#{session_created}\t#{@tmux_agents_generation}\t#{@tmux_agents_state}\t#{@tmux_agents_tool}\t#{@tmux_agents_session_id}\t#{pane_pid}\t#{pid}\t#{pane_in_mode}\t#{pane_mode}\t#{@tmux_agents_root}\t#{pane_title}',
   ], TMUX_PROBE_TIMEOUT_MS);
   // Timed out or transport-dead is "unknown", never "absent": callers on the
   // live path (tick, presence, input) must skip the cycle rather than tear
@@ -144,7 +144,7 @@ async function agentSessionInfo(agent, name) {
   if (!isWorkspacePath(sessionPath, normalizedWorkspace(), rootStamp.trim())) return { exists: false, ready: false };
   if (marker === agent || marker === agentType) {
     if (running === 'starting' && !shell) {
-      await tmux(['set-option', '-p', '-t', tmuxPaneTarget(name), '@claude_tmux_running', '1']);
+      await tmux(['set-option', '-p', '-t', tmuxPaneTarget(name), '@tmux_agents_running', '1']);
       return { exists: true, ready: true, ...base };
     }
     return { exists: true, ready: running === '1', ...base };

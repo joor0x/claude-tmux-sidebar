@@ -8,7 +8,7 @@ const path = require('path');
 const EXTENSION_ROOT = path.resolve(__dirname, '..');
 
 function cfg() {
-  return vscode.workspace.getConfiguration('claudeTmux');
+  return vscode.workspace.getConfiguration('tmuxAgents');
 }
 
 function workspaceFolder() {

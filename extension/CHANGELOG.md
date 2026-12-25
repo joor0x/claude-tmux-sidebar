@@ -1,10 +1,30 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
+
+Standalone release as **TmuxAgents** (`joor0x.tmux-agents`), with a dedicated icon, a collision-free namespace, and full support for multi-instance agents and movable Panel/Sidebar layouts.
+
+### Changed
+
+- **Renamed to TmuxAgents (`joor0x.tmux-agents`).** Moved commands, settings, views and workspace state from `claudeTmux.*` / `agentmux.*` to `tmuxAgents.*`, renamed the CLI/MCP server and installable skill to `tmux-agents`, and renamed internal tmux pane options and workspace helper directories to `@tmux_agents_*` / `.claude/tmux-agents/` / `.tmux-agents/` so TmuxAgents can run side-by-side with the upstream AgentMux extension without collisions.
+- **Preserved existing tmux session prefixes (`tmux_<agent>_<folder>`).** Running tmux sessions created earlier are still discovered and attached automatically.
+- **New brand identity.** Added dedicated TmuxAgents Marketplace and Panel/Sidebar icons (`icon.png`, `media/icon.svg`).
+- **Tab subtitles enabled by default** (`tmuxAgents.tabSubtitles`: `true`).
+- **Simplified handoff & decoupled Arbiter** from Pair Mode locks.
 
 ### Added
 
+- **Copy and open conversations** (*TmuxAgents: Copy conversation to clipboard* / *Open conversation in editor*).
 - **agent-bus: `muse` as a cloud agent.** Meta Muse joins `duet` and `dots` as a destination of *Send to Cloud* and as a Cloud Handoff target (`muse (cloud)`).
+
+### Security & Performance
+
+- Hardened local IPC socket, PipeTap FIFO and hook file permissions; prevented tmux `status-right` format injection and symlink writes; sanitized webview settings, agent-bus replies, CLI args and prompt history; restricted workspace-level dangerous settings and made Claude OAuth usage opt-in.
+- Deferred `https` require, avoided redundant skill reads, cached webview config, and shrunk the packaged VSIX size.
+
+---
+
+> Pre-1.0 history below comes from the earlier `claude-tmux-sidebar` / AgentMux fork lineage.
 
 ## 0.18.0
 

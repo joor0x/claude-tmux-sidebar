@@ -1,6 +1,6 @@
 'use strict';
 
-// ClaudeTmuxView methods:
+// TmuxAgentsView methods:
 // the Agent integrations picker and the skill.
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 
@@ -8,7 +8,7 @@ const vscode = require('vscode');
 const fs = require('fs');
 const { cfg } = require('../config');
 const {
-  STATE_HOOK_SCRIPT, OPENCODE_PLUGIN, SKILL_AGENTS, skillPath, agentmuxSkillText, ensureSkill,
+  STATE_HOOK_SCRIPT, OPENCODE_PLUGIN, SKILL_AGENTS, skillPath, tmuxAgentsSkillText, ensureSkill,
   removeSkill, opencodePluginPath, ensureOpencodePlugin, removeOpencodePlugin, PI_EXTENSION,
   piExtensionPath, ensurePiExtension, removePiExtension, stateHookPaths, ensureStateHookAssets,
 } = require('../integrations');
@@ -17,14 +17,14 @@ const path = require('path');
 const { workspaceFolder } = require('../config');
 const { planProjectInit, applyProjectInit, projectInitialized } = require('../project-init');
 
-const PROJECT_INIT_OFFERED = 'claudeTmux.projectInitOffered';
+const PROJECT_INIT_OFFERED = 'tmuxAgents.projectInitOffered';
 const STEP_VERBS = {
-  create: 'create', append: 'add the AgentMux section to', update: 'refresh the AgentMux section in',
+  create: 'create', append: 'add the TmuxAgents section to', update: 'refresh the TmuxAgents section in',
 };
 
 module.exports = {
   // ---- integrations ----------------------------------------------------------------
-  // Everything AgentMux can write outside its own storage, in one inspectable
+  // Everything TmuxAgents can write outside its own storage, in one inspectable
   // list: where each file lives, whether it is installed and up to date, and
   // what it is for. Writing them silently at launch with removal as the only
   // visible control asked the user to trust something they could not see.
@@ -52,7 +52,7 @@ module.exports = {
         id: 'opencode-plugin',
         agent: 'opencode',
         label: 'OpenCode plugin',
-        detail: 'Reports OpenCode lifecycle state. Inert unless AGENTMUX=1 is set on the pane.',
+        detail: 'Reports OpenCode lifecycle state. Inert unless TMUX_AGENTS=1 is set on the pane.',
         file: opencodePluginPath(),
         expected: OPENCODE_PLUGIN,
         install: () => ensureOpencodePlugin(),
@@ -62,21 +62,21 @@ module.exports = {
         id: 'pi-extension',
         agent: 'pi',
         label: 'pi extension',
-        detail: 'Reports pi lifecycle state. Inert unless AGENTMUX=1 is set on the pane.',
+        detail: 'Reports pi lifecycle state. Inert unless TMUX_AGENTS=1 is set on the pane.',
         file: piExtensionPath(),
         expected: PI_EXTENSION,
         install: () => ensurePiExtension(),
         remove: () => removePiExtension(),
       },
       // The skill is documentation for the agent, not a state hook: it stays
-      // manageable when claudeTmux.stateHooks is off.
+      // manageable when tmuxAgents.stateHooks is off.
       ...Object.keys(SKILL_AGENTS).map((agent) => ({
         id: `skill-${agent}`,
         agent,
-        label: `agentmux skill for ${SKILL_AGENTS[agent].label}`,
-        detail: 'Teaches the agent the agentmux CLI: listing, reading and prompting other agents, and how to answer a message from one.',
+        label: `tmux-agents skill for ${SKILL_AGENTS[agent].label}`,
+        detail: 'Teaches the agent the tmux-agents CLI: listing, reading and prompting other agents, and how to answer a message from one.',
         file: skillPath(agent),
-        expected: agentmuxSkillText(),
+        expected: tmuxAgentsSkillText(),
         always: true,
         install: () => ensureSkill(agent) === 'installed',
         remove: () => removeSkill(agent),
@@ -100,7 +100,7 @@ module.exports = {
       agent: 'codex',
       label: 'Codex lifecycle hooks',
       detail: cfg().get('codexHooks') === false
-        ? 'Disabled by claudeTmux.codexHooks.'
+        ? 'Disabled by tmuxAgents.codexHooks.'
         : 'Passed per launch with -c, never written to your config.toml. Codex asks once to trust them.',
       file: null,
       exists: codexHooksOn,
@@ -124,7 +124,7 @@ module.exports = {
     }));
     const picked = await vscode.window.showQuickPick(items, {
       placeHolder: hooksOff
-        ? 'Agent integrations — claudeTmux.stateHooks is off, so nothing is installed'
+        ? 'Agent integrations — tmuxAgents.stateHooks is off, so nothing is installed'
         : 'Agent integrations — pick one to install, refresh or remove',
       matchOnDescription: true,
       matchOnDetail: true,
@@ -156,7 +156,7 @@ module.exports = {
       return;
     }
     if (hooksOff && !entry.always) {
-      vscode.window.showWarningMessage('claudeTmux.stateHooks is off, so integrations are not written. Turn it on first.');
+      vscode.window.showWarningMessage('tmuxAgents.stateHooks is off, so integrations are not written. Turn it on first.');
       return;
     }
     const ok = entry.install();
@@ -165,9 +165,9 @@ module.exports = {
       : `Could not write ${entry.label} — is its config directory writable?`);
   },
 
-  // Everything AgentMux writes outside its own storage, removable in one step.
+  // Everything TmuxAgents writes outside its own storage, removable in one step.
   // Install or refresh the skill for every agent whose config directory exists.
-  // A skill named agentmux that AgentMux did not write is never overwritten.
+  // A skill named tmux-agents that TmuxAgents did not write is never overwritten.
   async installSkill() {
     const lines = [];
     let installed = 0;
@@ -177,26 +177,26 @@ module.exports = {
       const result = ensureSkill(agent);
       if (result === 'installed') installed++;
       lines.push(result === 'installed' ? `${label}: ${skillPath(agent)}`
-        : result === 'foreign' ? `${label}: skipped — ${skillPath(agent)} exists and was not written by AgentMux`
+        : result === 'foreign' ? `${label}: skipped — ${skillPath(agent)} exists and was not written by TmuxAgents`
           : `${label}: could not write ${skillPath(agent)}`);
     }
     if (!lines.length) {
-      vscode.window.showWarningMessage('Neither ~/.claude nor ~/.codex exists, so there is nowhere to install the agentmux skill.');
+      vscode.window.showWarningMessage('Neither ~/.claude nor ~/.codex exists, so there is nowhere to install the tmux-agents skill.');
       return;
     }
-    this.output().appendLine(`agentmux skill:\n  ${lines.join('\n  ')}\n`);
-    const message = `agentmux skill — ${lines.join(' · ')}`;
+    this.output().appendLine(`tmux-agents skill:\n  ${lines.join('\n  ')}\n`);
+    const message = `tmux-agents skill — ${lines.join(' · ')}`;
     if (installed === lines.length) vscode.window.showInformationMessage(`${message}. Sessions started from now on load it.`);
     else vscode.window.showWarningMessage(message);
   },
 
   // ---- initialize project -----------------------------------------------------
   // Writes AGENTS.md / CLAUDE.md in the workspace root, after showing what will
-  // change. Safe to re-run: only the marked AgentMux section is rewritten.
+  // change. Safe to re-run: only the marked TmuxAgents section is rewritten.
   async initProject() {
     const root = workspaceFolder();
     if (!root) {
-      vscode.window.showWarningMessage('Open a folder first: there is no project to initialize for AgentMux.');
+      vscode.window.showWarningMessage('Open a folder first: there is no project to initialize for TmuxAgents.');
       return false;
     }
     const steps = planProjectInit(root);
@@ -205,33 +205,33 @@ module.exports = {
     const changes = steps.filter((step) => step.text != null);
     await this.context.workspaceState.update(PROJECT_INIT_OFFERED, true);
     if (!changes.length) {
-      if (skipped.length) vscode.window.showWarningMessage(`AgentMux left ${skipped.map((step) => `${name(step)} alone: ${step.reason}`).join('; ')}.`);
-      else vscode.window.showInformationMessage('This project is already initialized for AgentMux: AGENTS.md and CLAUDE.md are up to date.');
+      if (skipped.length) vscode.window.showWarningMessage(`TmuxAgents left ${skipped.map((step) => `${name(step)} alone: ${step.reason}`).join('; ')}.`);
+      else vscode.window.showInformationMessage('This project is already initialized for TmuxAgents: AGENTS.md and CLAUDE.md are up to date.');
       return false;
     }
     const detail = [
       ...changes.map((step) => `• ${STEP_VERBS[step.action]} ${name(step)}`),
       ...skipped.map((step) => `• leave ${name(step)} alone: ${step.reason}`),
       '',
-      `In ${root}. Text you wrote in these files is kept; only the section between the agentmux markers is AgentMux's.`,
+      `In ${root}. Text you wrote in these files is kept; only the section between the tmux-agents markers is TmuxAgents's.`,
     ].join('\n');
-    const go = await vscode.window.showInformationMessage('Initialize this project for AgentMux?', { modal: true, detail }, 'Initialize');
+    const go = await vscode.window.showInformationMessage('Initialize this project for TmuxAgents?', { modal: true, detail }, 'Initialize');
     if (go !== 'Initialize') return false;
     const done = applyProjectInit(changes);
     const failed = done.filter((step) => step.failed);
     this.output().appendLine(`Initialize project (${root}):\n  ${done.map((step) => `${step.failed ? 'FAILED ' : ''}${step.action} ${step.file}`).join('\n  ')}\n`);
     if (failed.length) {
-      vscode.window.showWarningMessage(`AgentMux could not write ${failed.map(name).join(' and ')} — is the folder writable?`);
+      vscode.window.showWarningMessage(`TmuxAgents could not write ${failed.map(name).join(' and ')} — is the folder writable?`);
       return false;
     }
     // The section points agents at the skill, which is installed per user.
     const skillMissing = Object.keys(SKILL_AGENTS).some((agent) => fs.existsSync(SKILL_AGENTS[agent].home()) && !fs.existsSync(skillPath(agent)));
-    const actions = ['Open AGENTS.md', ...(skillMissing ? ['Install the agentmux skill'] : [])];
+    const actions = ['Open AGENTS.md', ...(skillMissing ? ['Install the tmux-agents skill'] : [])];
     vscode.window.showInformationMessage(
-      `Project initialized for AgentMux: ${done.map(name).join(' and ')} written. Agents started from now on read ${done.length > 1 ? 'them' : 'it'}.`,
+      `Project initialized for TmuxAgents: ${done.map(name).join(' and ')} written. Agents started from now on read ${done.length > 1 ? 'them' : 'it'}.`,
       ...actions
     ).then(async (action) => {
-      if (action === 'Install the agentmux skill') return this.installSkill();
+      if (action === 'Install the tmux-agents skill') return this.installSkill();
       if (action !== 'Open AGENTS.md') return;
       const doc = await vscode.workspace.openTextDocument(path.join(root, 'AGENTS.md'));
       await vscode.window.showTextDocument(doc, { preview: true });
@@ -248,7 +248,7 @@ module.exports = {
     await this.context.workspaceState.update(PROJECT_INIT_OFFERED, true);
     if (projectInitialized(root)) return;
     const answer = await vscode.window.showInformationMessage(
-      'This project is not set up for AgentMux. Add a short section to AGENTS.md / CLAUDE.md so its agents know they share the repository and how to reach each other?',
+      'This project is not set up for TmuxAgents. Add a short section to AGENTS.md / CLAUDE.md so its agents know they share the repository and how to reach each other?',
       'Initialize…', 'Never ask'
     );
     if (answer === 'Initialize…') await this.initProject();
@@ -257,7 +257,7 @@ module.exports = {
 
   async removeIntegrations() {
     const go = await vscode.window.showWarningMessage(
-      'Remove AgentMux integration files? This deletes the OpenCode plugin, the pi extension, the installed agentmux skill and the generated hook assets. Agent state falls back to screen detection.',
+      'Remove TmuxAgents integration files? This deletes the OpenCode plugin, the pi extension, the installed tmux-agents skill and the generated hook assets. Agent state falls back to screen detection.',
       { modal: true }, 'Remove'
     );
     if (go !== 'Remove') return;

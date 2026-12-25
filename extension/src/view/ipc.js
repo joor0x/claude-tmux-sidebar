@@ -1,7 +1,7 @@
 'use strict';
 
-// ClaudeTmuxView methods:
-// the local IPC socket behind the agentmux CLI and MCP server, including cross-workspace requests.
+// TmuxAgentsView methods:
+// the local IPC socket behind the tmux-agents CLI and MCP server, including cross-workspace requests.
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 
 const vscode = require('vscode');
@@ -26,7 +26,7 @@ const IPC_PASTE_MAX_BYTES = 100 * 1024;
 // talking (another agent, not its user) and how to answer; the limiter is the
 // loop guard — it needs no cooperation from either agent, unlike a hop count
 // they would have to carry along themselves.
-const FOREIGN_STATE_FORMAT = '#{pane_current_command}\t#{@agentmux_state}';
+const FOREIGN_STATE_FORMAT = '#{pane_current_command}\t#{@tmux_agents_state}';
 const CROSS_RATE_LIMIT = 6;
 const CROSS_RATE_WINDOW_MS = 10 * 60 * 1000;
 const CROSS_START_GRACE_MS = 10000;
@@ -35,8 +35,8 @@ module.exports = {
   initIpcServer() {
     if (this._ipcServer) return;
     const sockPath = process.platform === 'win32'
-      ? `\\\\.\\pipe\\agentmux-${process.pid}`
-      : path.join(privateRuntimeDir(), `agentmux-${process.pid}.sock`);
+      ? `\\\\.\\pipe\\tmux-agents-${process.pid}`
+      : path.join(privateRuntimeDir(), `tmux-agents-${process.pid}.sock`);
 
     try {
       if (process.platform !== 'win32' && fs.existsSync(sockPath)) {
@@ -88,15 +88,15 @@ module.exports = {
     try {
       const folder = workspaceFolder();
       if (!folder) return;
-      const agentmuxDir = path.join(folder, '.claude', 'agentmux');
-      if (hasSymlinkSegment(agentmuxDir, folder)) return;
-      fs.mkdirSync(agentmuxDir, { recursive: true });
-      if (hasSymlinkSegment(agentmuxDir, folder)) return;
-      const ignore = path.join(agentmuxDir, '.gitignore');
+      const tmuxAgentsDir = path.join(folder, '.claude', 'tmux-agents');
+      if (hasSymlinkSegment(tmuxAgentsDir, folder)) return;
+      fs.mkdirSync(tmuxAgentsDir, { recursive: true });
+      if (hasSymlinkSegment(tmuxAgentsDir, folder)) return;
+      const ignore = path.join(tmuxAgentsDir, '.gitignore');
       if (!fs.existsSync(ignore) && !hasSymlinkSegment(ignore, folder)) {
         writeFileNoFollowSync(ignore, '*\n', { mode: 0o644 });
       }
-      const pointer = path.join(agentmuxDir, 'agentmux.sock');
+      const pointer = path.join(tmuxAgentsDir, 'tmux-agents.sock');
       if (hasSymlinkSegment(pointer, folder)) return;
       writeFileNoFollowSync(pointer, sockPath, { mode: 0o600 });
     } catch { /* best effort */ }
@@ -116,7 +116,7 @@ module.exports = {
     try {
       const folder = workspaceFolder();
       if (folder) {
-        const p = path.join(folder, '.claude', 'agentmux', 'agentmux.sock');
+        const p = path.join(folder, '.claude', 'tmux-agents', 'tmux-agents.sock');
         if (!hasSymlinkSegment(p, folder) && fs.existsSync(p)) fs.unlinkSync(p);
       }
     } catch { /* best effort */ }
@@ -397,7 +397,7 @@ module.exports = {
   async crossWorkspaceGate(op, row, caller, text) {
     const mode = cfg().get('crossWorkspace') || 'ask';
     if (mode === 'off') {
-      return { error: 'cross_workspace_off', message: 'Reading and prompting agents in other workspaces is turned off (claudeTmux.crossWorkspace).' };
+      return { error: 'cross_workspace_off', message: 'Reading and prompting agents in other workspaces is turned off (tmuxAgents.crossWorkspace).' };
     }
     if (mode === 'allow') return null;
     this._crossGrants = this._crossGrants || new Map();
@@ -482,7 +482,7 @@ module.exports = {
     if (refusal(fresh)) return reply({ ok: false, ...refusal(fresh) });
 
     const pane = tmuxPaneTarget(agent);
-    const bufferName = `claude-tmux-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+    const bufferName = `tmux-agents-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
     const body = `${crossMessageHeader(caller)}\n${req.raw ? text.replace(/\r/g, '\n') : text}`;
     const loaded = await tmuxInput(['set-buffer', '-b', bufferName, '--', body]);
     const pasted = loaded.ok ? await tmuxInput(['paste-buffer', '-dpr', '-b', bufferName, '-t', pane]) : loaded;

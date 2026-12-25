@@ -61,9 +61,9 @@ jobs:
           cache: npm
           cache-dependency-path: extension/package-lock.json
       - run: npm ci
-      - run: npm run package -- --out agentmux.vsix
+      - run: npm run package -- --out tmux-agents.vsix
       - uses: actions/upload-artifact@v4
         with:
-          name: agentmux-vsix
-          path: extension/agentmux.vsix
+          name: tmux-agents-vsix
+          path: extension/tmux-agents.vsix
           if-no-files-found: error

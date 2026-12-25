@@ -17,12 +17,12 @@ function isOwnedSocket(sockPath) {
 }
 
 function findSocketPath() {
-  if (process.env.AGENTMUX_SOCK && isOwnedSocket(process.env.AGENTMUX_SOCK)) {
-    return process.env.AGENTMUX_SOCK;
+  if (process.env.TMUX_AGENTS_SOCK && isOwnedSocket(process.env.TMUX_AGENTS_SOCK)) {
+    return process.env.TMUX_AGENTS_SOCK;
   }
   let dir = process.cwd();
   while (dir && dir !== path.dirname(dir)) {
-    const p = path.join(dir, '.claude', 'agentmux', 'agentmux.sock');
+    const p = path.join(dir, '.claude', 'tmux-agents', 'tmux-agents.sock');
     if (fs.existsSync(p)) {
       try {
         if (!fs.lstatSync(p).isSymbolicLink()) {
@@ -36,13 +36,13 @@ function findSocketPath() {
   const os = require('os');
   const uid = typeof process.getuid === 'function' ? process.getuid() : null;
   const searchDirs = [];
-  if (process.env.XDG_RUNTIME_DIR) searchDirs.push(path.join(process.env.XDG_RUNTIME_DIR, 'agentmux'));
-  if (uid != null) searchDirs.push(path.join(os.tmpdir(), `agentmux-${uid}`));
+  if (process.env.XDG_RUNTIME_DIR) searchDirs.push(path.join(process.env.XDG_RUNTIME_DIR, 'tmux-agents'));
+  if (uid != null) searchDirs.push(path.join(os.tmpdir(), `tmux-agents-${uid}`));
   searchDirs.push(os.tmpdir());
   for (const base of searchDirs) {
     try {
       const files = fs.readdirSync(base)
-        .filter((f) => f.startsWith('agentmux-') && f.endsWith('.sock'))
+        .filter((f) => f.startsWith('tmux-agents-') && f.endsWith('.sock'))
         .map((f) => path.join(base, f))
         .filter(isOwnedSocket);
       if (files.length) {
@@ -57,12 +57,12 @@ function findSocketPath() {
 function sendRequest(req) {
   const sockPath = findSocketPath();
   if (!sockPath) {
-    console.error('Error: AgentMux socket not found. Is VS Code with AgentMux running?');
+    console.error('Error: TmuxAgents socket not found. Is VS Code with TmuxAgents running?');
     process.exit(1);
   }
 
   const client = net.createConnection(sockPath, () => {
-    // $TMUX_PANE tells AgentMux which agent is asking (cross-workspace messages).
+    // $TMUX_PANE tells TmuxAgents which agent is asking (cross-workspace messages).
     client.write(JSON.stringify({ ...req, fromPane: process.env.TMUX_PANE || undefined }) + '\n');
   });
 
@@ -85,7 +85,7 @@ function sendRequest(req) {
 
   client.on('error', (err) => {
     if (err.code === 'ECONNREFUSED' || err.code === 'ENOENT') {
-      console.error('Error: Cannot connect to AgentMux (server is not running or socket is stale). Make sure VS Code is open.');
+      console.error('Error: Cannot connect to TmuxAgents (server is not running or socket is stale). Make sure VS Code is open.');
     } else {
       console.error('Connection error:', err.message);
     }
@@ -189,7 +189,7 @@ function main() {
     case 'prompt': {
       const agent = args[1];
       if (!agent) {
-        console.error('Usage: agentmux prompt <agent> <text...> [--wait] [--until <status>] [--timeout <ms>]');
+        console.error('Usage: tmux-agents prompt <agent> <text...> [--wait] [--until <status>] [--timeout <ms>]');
         process.exit(1);
       }
       const wait = args.includes('--wait');
@@ -216,20 +216,20 @@ function main() {
 
     case 'help':
     default:
-      console.log('AgentMux CLI - Orchestrate coding agents across tmux');
+      console.log('TmuxAgents CLI - Orchestrate coding agents across tmux');
       console.log('\nUsage:');
-      console.log('  agentmux list [--all]                 List running agents and their status');
+      console.log('  tmux-agents list [--all]                 List running agents and their status');
       console.log('                                        (--all adds agents in other workspaces)');
-      console.log('  agentmux status [agent]               Inspect agent detailed status and telemetry');
-      console.log('  agentmux read <agent> [--lines N]     Read the latest terminal output lines');
-      console.log('  agentmux prompt <agent> <text...>     Send prompt to an agent');
+      console.log('  tmux-agents status [agent]               Inspect agent detailed status and telemetry');
+      console.log('  tmux-agents read <agent> [--lines N]     Read the latest terminal output lines');
+      console.log('  tmux-agents prompt <agent> <text...>     Send prompt to an agent');
       console.log('    --wait                              Wait until the agent finishes processing');
       console.log('    --until <status>                    Target state (done, blocked, idle; default: done)');
       console.log('    --timeout <ms>                      Timeout in ms (default: 60000)');
       console.log('    --raw                               Type the prompt without submitting it');
       console.log('    --json                              Output raw JSON response');
-      console.log('\n<agent> is an id from `agentmux list`, or — for an agent in another');
-      console.log('workspace — the tmux session name shown by `agentmux list --all`.');
+      console.log('\n<agent> is an id from `tmux-agents list`, or — for an agent in another');
+      console.log('workspace — the tmux session name shown by `tmux-agents list --all`.');
       break;
   }
 }

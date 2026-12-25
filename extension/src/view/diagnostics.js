@@ -1,6 +1,6 @@
 'use strict';
 
-// ClaudeTmuxView methods:
+// TmuxAgentsView methods:
 // explain-state reports, the output channel and preflight.
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 
@@ -47,7 +47,7 @@ module.exports = {
       `  frozen         : ${state.detectionHold ? 'yes — a hold rule matched (viewer/picker covering the pane)' : 'no'}`,
       '',
       ...explainLines(agent, detectionContext(state.lastFrame || '', state.paneTitle)),
-      `  override these : claudeTmux.detectionRules -> "${agentTypeOf(agent) || agent}"`,
+      `  override these : tmuxAgents.detectionRules -> "${agentTypeOf(agent) || agent}"`,
       '',
       `  last frame chg : ${state.lastChange ? fmtDurationShort(Date.now() - state.lastChange) + ' ago' : '(never)'}`,
       `  last activity  : ${state.lastActivity ? fmtDurationShort(Date.now() - state.lastActivity) + ' ago' : '(never)'}`,
@@ -78,7 +78,7 @@ module.exports = {
       agent = picked.id;
     }
     if (!AGENTS[agent]) {
-      vscode.window.showErrorMessage(`AgentMux: no agent "${agent}".`);
+      vscode.window.showErrorMessage(`TmuxAgents: no agent "${agent}".`);
       return null;
     }
     if (!file) {
@@ -94,7 +94,7 @@ module.exports = {
     try {
       frame = fs.readFileSync(file, 'utf8');
     } catch (err) {
-      vscode.window.showErrorMessage(`AgentMux: cannot read ${file} — ${err.message}`);
+      vscode.window.showErrorMessage(`TmuxAgents: cannot read ${file} — ${err.message}`);
       return null;
     }
     const ctx = detectionContext(frame, title);
@@ -119,7 +119,7 @@ module.exports = {
 
   output() {
     if (!this._output) {
-      this._output = vscode.window.createOutputChannel('AgentMux');
+      this._output = vscode.window.createOutputChannel('TmuxAgents');
       this.context.subscriptions.push(this._output);
     }
     return this._output;

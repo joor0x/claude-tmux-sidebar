@@ -229,7 +229,7 @@ class TranscriptTail {
 }
 
 // ---- workspace event ledger --------------------------------------------------
-// Append-only JSONL under .claude/agentmux/: session lifecycle, turns, discarded
+// Append-only JSONL under .claude/tmux-agents/: session lifecycle, turns, discarded
 // input, handoffs and arbiter rounds. It powers the Timeline overlay. Writes are
 // serialized and fire-and-forget so a slow disk can never block the tick or
 // input paths.
@@ -241,7 +241,7 @@ class EventLog {
 
   dir() {
     const cwd = workspaceFolder();
-    return cwd ? path.join(cwd, '.claude', 'agentmux') : null;
+    return cwd ? path.join(cwd, '.claude', 'tmux-agents') : null;
   }
 
   file() {

@@ -993,7 +993,7 @@
     // Ctrl+C and paste with Ctrl+V; otherwise Ctrl combinations reach tmux.
     const key = e.key.toLowerCase();
     if (isAltDigit(e)) return; // tab chord: handled at the document level, never typed
-    // Ctrl/Cmd+Shift+Alt is AgentMux's own chord family (go to agent, next,
+    // Ctrl/Cmd+Shift+Alt is TmuxAgents's own chord family (go to agent, next,
     // previous, new, 1..9): it belongs to the workbench, never to the agent.
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.altKey) return;
     // F6 is the standard workbench "focus next part" and the documented way out
@@ -1973,7 +1973,7 @@
       handoffDraft = {
         id: m.id, source: m.source, target: m.target, phase: 'collecting', details: m.details || '',
       };
-      handoffTitle.textContent = 'Create AgentMux handoff';
+      handoffTitle.textContent = 'Create TmuxAgents handoff';
       handoffMeta.textContent = `${cap(m.source)} → ${cap(m.target)} · optional context`;
       setHandoffTargets(m.targets, m.target, m.source);
       handoffModeLabel.classList.add('hidden');
@@ -1994,7 +1994,7 @@
       handoffText.setSelectionRange(handoffText.value.length, handoffText.value.length);
     } else if (m.type === 'handoffChecking') {
       handoffDraft = { id: m.id, source: m.source, target: m.target, phase: 'checking' };
-      handoffTitle.textContent = 'Create AgentMux handoff';
+      handoffTitle.textContent = 'Create TmuxAgents handoff';
       handoffMeta.textContent = `${cap(m.source)} → ${cap(m.target)} · checking readiness`;
       hideHandoffTarget();
       handoffModeLabel.classList.add('hidden');
@@ -2012,7 +2012,7 @@
       handoffCancel.focus();
     } else if (m.type === 'handoffPreparing') {
       handoffDraft = { id: m.id, source: m.source, target: m.target, phase: 'preparing' };
-      handoffTitle.textContent = 'Creating AgentMux handoff';
+      handoffTitle.textContent = 'Creating TmuxAgents handoff';
       handoffMeta.textContent = `${cap(m.source)} → ${cap(m.target)} · source-authored context`;
       hideHandoffTarget();
       handoffModeLabel.classList.add('hidden');
@@ -2039,8 +2039,8 @@
         reviewOnly: m.reviewOnly,
         reviewFix: m.reviewFix,
       };
-      handoffTitle.textContent = 'Review AgentMux handoff';
-      handoffMeta.textContent = `${cap(m.source)} → ${cap(m.target)} · authored by source, Git facts added by AgentMux`;
+      handoffTitle.textContent = 'Review TmuxAgents handoff';
+      handoffMeta.textContent = `${cap(m.source)} → ${cap(m.target)} · authored by source, Git facts added by TmuxAgents`;
       hideHandoffTarget();
       handoffModeLabel.classList.remove('hidden');
       handoffMode.classList.remove('hidden');
@@ -2100,7 +2100,7 @@
       handoffDraft.phase = 'collecting';
       handoffDraft.details = m.details || '';
       if (m.target) handoffDraft.target = m.target;
-      handoffTitle.textContent = 'Create AgentMux handoff';
+      handoffTitle.textContent = 'Create TmuxAgents handoff';
       setHandoffTargets(m.targets, m.target || handoffDraft.target, m.source || handoffDraft.source);
       handoffModeLabel.classList.add('hidden');
       handoffMode.classList.add('hidden');
@@ -2276,7 +2276,7 @@
     } else if (m.type === 'arbiterVerdict') {
       if (!arbiterState || arbiterState.id !== m.id) return;
       arbiterState.phase = 'verdict';
-      arbiterMeta.textContent = 'Pick the answer to act on — AgentMux switches to that agent and tells it to proceed.';
+      arbiterMeta.textContent = 'Pick the answer to act on — TmuxAgents switches to that agent and tells it to proceed.';
       const models = m.models || {};
       const side = (agent, text) => {
         const modelTag = models[agent] ? ` <span class="arb-agent-model">${esc(models[agent])}</span>` : '';

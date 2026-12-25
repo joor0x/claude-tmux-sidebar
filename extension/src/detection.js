@@ -9,7 +9,7 @@ const { AGENTS, agentTypeOf } = require('./agents');
 // Hook-reported state is always authoritative; these patterns are the fallback
 // for agents without hooks (and when stateHooks is off). Keeping them
 // declarative and per-agent means a wrong verdict is a settings edit
-// (claudeTmux.detectionRules) rather than a release, and each agent's TUI can
+// (tmuxAgents.detectionRules) rather than a release, and each agent's TUI can
 // be described separately instead of through one regex shared by all of them.
 //
 // Every rule names the REGION it is matched against instead of being thrown at
@@ -157,7 +157,7 @@ const AGENT_DETECTION = {
     ],
   },
   // "N hooks need review before they can run" is Codex's one-time trust prompt
-  // for the hook set AgentMux passes at launch: it genuinely is waiting for a
+  // for the hook set TmuxAgents passes at launch: it genuinely is waiting for a
   // keypress, and until it gets one the hooks stay inactive.
   codex: {
     // Codex's transcript viewer footer, which owns the whole bottom of the
@@ -241,7 +241,7 @@ const AGENT_DETECTION = {
 // The pane title as a state channel. A TUI that animates its own title states
 // its status more reliably than any screen scrape, costs nothing to read (the
 // title already rides along with every presence poll, hidden view or not) and
-// keeps working for panes AgentMux never launched, where no hook could have
+// keeps working for panes TmuxAgents never launched, where no hook could have
 // been installed.
 //
 // MEASURED here on 2026-09-01, against the versions actually installed: only

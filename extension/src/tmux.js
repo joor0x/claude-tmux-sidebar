@@ -23,7 +23,7 @@ const { runFile, shellQuote, tmuxPaneTarget, privateRuntimeDir } = require('./ut
 // ever replayed (failed input must be reported, not re-sent).
 
 // Every tmux invocation is bounded: a tmux server shared with many sessions
-// and several AgentMux windows can answer slowly, and an unanswered call must
+// and several TmuxAgents windows can answer slowly, and an unanswered call must
 // degrade to "try again" rather than wedge the input pump (queue.inFlight),
 // the presence loop (_presenceRunning) or the tick loop forever — that wedge
 // is what used to make typing silently stop working until a window reload.
@@ -86,7 +86,7 @@ class TmuxControlClient {
     this.failures = 0;
     this.failedAt = 0;
     this.notificationHandler = null;
-    this.sessionName = `_agentmux_ctl_${process.pid}`;
+    this.sessionName = `_tmux_agents_ctl_${process.pid}`;
     // Subscriptions only fire for panes in the client's ATTACHED session
     // (probed on tmux 3.6), so the client parks on its own throwaway session
     // and switch-client's onto the active agent's session to watch it.
@@ -346,7 +346,7 @@ class PipeTap {
     if (this.agent === agent && this.session === sessionName && this.stream) return true;
     if (Date.now() - this._failedAt < 30000) return false;
     await this.disarm();
-    const fifo = path.join(privateRuntimeDir(), `agentmux-${process.pid}-${agent}-${crypto.randomBytes(4).toString('hex')}.fifo`);
+    const fifo = path.join(privateRuntimeDir(), `tmux-agents-${process.pid}-${agent}-${crypto.randomBytes(4).toString('hex')}.fifo`);
     const abort = () => {
       this._failedAt = Date.now();
       try { fs.unlinkSync(fifo); } catch { /* not created */ }
@@ -356,7 +356,7 @@ class PipeTap {
     const made = await runFile('mkfifo', ['-m', '600', fifo]);
     if (!made.ok) return abort();
     // Respect a user's own pipe-pane: only (re)claim panes we marked ourselves.
-    const piped = await tmux(['display-message', '-p', '-t', tmuxPaneTarget(sessionName), '#{pane_pipe}\t#{@agentmux_pipe}']);
+    const piped = await tmux(['display-message', '-p', '-t', tmuxPaneTarget(sessionName), '#{pane_pipe}\t#{@tmux_agents_pipe}']);
     if (!piped.ok) return abort();
     const [pipeFlag, ours] = piped.out.trim().split('\t');
     if (pipeFlag === '1' && ours !== '1') return abort();
@@ -371,7 +371,7 @@ class PipeTap {
       this.fd = null;
       return abort();
     }
-    tmux(['set-option', '-p', '-t', tmuxPaneTarget(sessionName), '@agentmux_pipe', '1']);
+    tmux(['set-option', '-p', '-t', tmuxPaneTarget(sessionName), '@tmux_agents_pipe', '1']);
     this.agent = agent;
     this.session = sessionName;
     this.fifoPath = fifo;
@@ -402,7 +402,7 @@ class PipeTap {
     if (fd != null) { try { fs.closeSync(fd); } catch { /* already closed */ } }
     if (session) {
       await tmux(['pipe-pane', '-t', tmuxPaneTarget(session)]); // no command = off
-      tmux(['set-option', '-p', '-t', tmuxPaneTarget(session), '@agentmux_pipe', '0']);
+      tmux(['set-option', '-p', '-t', tmuxPaneTarget(session), '@tmux_agents_pipe', '0']);
     }
     if (fifo) { try { fs.unlinkSync(fifo); } catch { /* already gone */ } }
   }

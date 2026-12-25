@@ -1,4 +1,4 @@
-# AgentMux — User Guide
+# TmuxAgents — User Guide
 
 ## Install
 
@@ -10,16 +10,16 @@ npm run check
 npm run package
 ```
 
-Install `claude-tmux-sidebar-0.16.6.vsix` from **Extensions → … → Install from
+Install `tmux-agents-1.0.0.vsix` from **Extensions → … → Install from
 VSIX…** in VS Code or VSCodium, then run **Developer: Reload Window**. From a
 shell you can instead run:
 
 ```bash
 # VS Code
-code --install-extension claude-tmux-sidebar-0.16.6.vsix --force
+code --install-extension tmux-agents-1.0.0.vsix --force
 
 # VSCodium
-codium --install-extension claude-tmux-sidebar-0.16.6.vsix --force
+codium --install-extension tmux-agents-1.0.0.vsix --force
 ```
 
 With Remote-SSH, perform the install from the connected VS Code / VSCodium
@@ -27,14 +27,14 @@ window so the extension runs beside the remote `tmux` and the CLIs of the agents
 you enable.
 
 Hermes and pi are hidden by default; add them (or any other built-in) to
-`claudeTmux.enabledAgents` and reload to show their tabs. Free-mode agents from
-`claudeTmux.customAgents` are always shown.
+`tmuxAgents.enabledAgents` and reload to show their tabs. Free-mode agents from
+`tmuxAgents.customAgents` are always shown.
 
 ## Use the agents
 
-Open a folder, then open the **AgentMux** tab in the bottom **Panel** next to
-**Terminal**. To change its location, run **AgentMux: Move AgentMux…** from the
-Command Palette or use **Move AgentMux…** in the view's `…` menu. Choose **New
+Open a folder, then open the **TmuxAgents** tab in the bottom **Panel** next to
+**Terminal**. To change its location, run **TmuxAgents: Move TmuxAgents…** from the
+Command Palette or use **Move TmuxAgents…** in the view's `…` menu. Choose **New
 Side Bar Entry** to move it to the primary side bar or **New Panel Entry** to
 move it back. The editor remembers your choice. Tabs are not
 placeholders: each one appears only after the matching tmux session has been
@@ -45,7 +45,7 @@ sessions and automatically rediscovered on startup). Double-click any tab to
 rename it, or click `×` on hover to kill only that instance.
 
 To start an agent somewhere other than the workspace root, right-click a folder
-in the Explorer and choose **AgentMux: New Agent in Folder…** (or `＋` → **New
+in the Explorer and choose **TmuxAgents: New Agent in Folder…** (or `＋` → **New
 agent in folder…**). The tab is named after the folder (`Claude · api`), and
 its resume list, telemetry, git delta, clickable paths and handoff files all
 belong to that folder. Restarting or resuming the tab keeps it there.
@@ -61,9 +61,9 @@ belong to that folder. Restarting or resuming the tab keeps it there.
 
 - **Start new Codex** creates `tmux_codex_<folder>` in the workspace root.
 - **Start new OpenCode** creates `tmux_opencode_<folder>` and runs `opencode`.
-  Its live state comes from a small AgentMux plugin installed into
-  `~/.config/opencode/plugins/`; it only ever acts on panes AgentMux launched
-  (they carry `AGENTMUX=1`), and **AgentMux: Remove agent integrations** deletes it.
+  Its live state comes from a small TmuxAgents plugin installed into
+  `~/.config/opencode/plugins/`; it only ever acts on panes TmuxAgents launched
+  (they carry `TMUX_AGENTS=1`), and **TmuxAgents: Remove agent integrations** deletes it.
   OpenCode publishes its own session index, so the side bar lists real past
   conversations for the folder — only sessions rooted in this workspace are
   offered, because OpenCode binds a resumed session to the directory it was
@@ -80,15 +80,15 @@ belong to that folder. Restarting or resuming the tab keeps it there.
   Approvals are set with `approvals.mode` in `~/.hermes/config.yaml`, not by
   a launch flag.
 - **Start new Pi** creates `tmux_pi_<folder>` and runs Earendil's `pi`. Its live
-  state comes from a small AgentMux extension installed into
+  state comes from a small TmuxAgents extension installed into
   `~/.pi/agent/extensions/`; like the OpenCode plugin it only ever acts on panes
-  AgentMux launched (they carry `AGENTMUX=1`), and **AgentMux: Remove agent
+  TmuxAgents launched (they carry `TMUX_AGENTS=1`), and **TmuxAgents: Remove agent
   integrations** deletes it. pi keeps readable per-folder transcripts, so the
   side bar lists real past conversations (with their `/name` titles) and resumes
   one with `pi --session <id>`; **Resume previous session** runs `pi --continue`.
   Both stay inside the open project: pi looks an id up in the current project
-  before anywhere else, and AgentMux only ever offers ids from this folder.
-  `claudeTmux.piArgs` is empty by default because pi has no approval prompts to
+  before anywhere else, and TmuxAgents only ever offers ids from this folder.
+  `tmuxAgents.piArgs` is empty by default because pi has no approval prompts to
   bypass — it ships no sandbox. The one prompt it does show is a first-run
   *project trust* question about loading the repository's own `.pi` settings and
   extensions; answer it once in the pane, or add `-a` to answer it for every run.
@@ -101,7 +101,7 @@ belong to that folder. Restarting or resuming the tab keeps it there.
   `devin list --format json`; picking one runs `devin -r <id>` in the workspace session,
   and **Resume previous session** runs `devin -c`.
 - Start, resume and restart use Full Access by default. Disable
-  `claudeTmux.codexFullAccess` if approvals and sandboxing are required.
+  `tmuxAgents.codexFullAccess` if approvals and sandboxing are required.
 - The launcher card now lists this workspace's Codex conversations natively
   (read from `~/.codex/sessions`, cwd-filtered); picking one runs
   `codex resume <id>` in a fresh workspace session.
@@ -113,7 +113,7 @@ or restart either agent. The last selected tab is restored after reload.
 
 ### Remote Control from launch
 
-Set `claudeTmux.remoteControl` to the agents that should start with Remote
+Set `tmuxAgents.remoteControl` to the agents that should start with Remote
 Control already on, for example `["claude", "antigravity"]`:
 
 - **Claude** starts and resumes with `--remote-control "<project> · <tab>"`, so
@@ -130,8 +130,8 @@ Control already on, for example `["claude", "antigravity"]`:
 ### Pasting and dropping images
 
 - **Clipboard paste (`Ctrl+V` / `Cmd+V`)**: when the clipboard holds an image
-  (e.g. a screenshot), AgentMux saves it as a temporary gitignored file under
-  `.claude/agentmux/paste-*.png` on the tmux host (including over Remote-SSH)
+  (e.g. a screenshot), TmuxAgents saves it as a temporary gitignored file under
+  `.claude/tmux-agents/paste-*.png` on the tmux host (including over Remote-SSH)
   and delivers its path via bracketed paste so Claude Code, Codex, OpenCode,
   etc. attach it directly. Pasted images older than 24 hours are swept
   automatically.
@@ -142,31 +142,31 @@ Control already on, for example `["claude", "antigravity"]`:
 ## Handoff: exact workflow
 
 1. Finish or pause the current agent and select its tab.
-2. Press `⇄` in the footer or run **AgentMux: Hand off to the other agent…**.
+2. Press `⇄` in the footer or run **TmuxAgents: Hand off to the other agent…**.
 3. Pick the target local agent and add any optional context, then press **Create handoff**.
    Opening this step does not send anything to either agent.
-4. AgentMux asks the source agent to create a concise, standalone handoff
+4. TmuxAgents asks the source agent to create a concise, standalone handoff
    specifically for the target. No raw chat tail is used as the summary.
 5. The dialog shows that authored briefing plus fresh, separate Git facts.
 6. Select **Continue task**, **Review only** or **Review & Fix**. The entire textarea is editable:
    add, delete or replace anything before pressing **Send handoff**.
 7. The edited text is delivered unchanged. By default it is written to
-   `.claude/agentmux/handoff-<id>.md` and only a short pointer prompt is pasted
-   into the target TUI; AgentMux switches to the target tab immediately without
+   `.claude/tmux-agents/handoff-<id>.md` and only a short pointer prompt is pasted
+   into the target TUI; TmuxAgents switches to the target tab immediately without
    locking other tabs or waiting for an ACK.
 8. `◷` opens the Timeline: session starts/stops, turns with durations and git
    deltas, discarded input, and handoff/arbiter events, all recorded in
-   `.claude/agentmux/ledger.jsonl`.
+   `.claude/tmux-agents/ledger.jsonl`.
 
 ## Arbiter: ask the agents
 
 Press `⚖` (at least two running agents must be back at their prompt), choose
 which running agents participate (at least two; busy agents appear unchecked
 and disabled rather than blocking the rest), adjust the response timeout if
-needed (defaults to `claudeTmux.arbiterTimeoutSeconds`, 180s, configurable
-between 15s and 1800s), and type one question. AgentMux delivers it to the
+needed (defaults to `tmuxAgents.arbiterTimeoutSeconds`, 180s, configurable
+between 15s and 1800s), and type one question. TmuxAgents delivers it to the
 selected agents in parallel with an answers-only, no-file-changes instruction.
-All marked answers are collected through `.claude/agentmux/answer-<id>-<agent>.md`
+All marked answers are collected through `.claude/tmux-agents/answer-<id>-<agent>.md`
 (pane markers as fallback) and shown stacked for comparison. Picking a winner
 switches to that agent's tab and tells it to proceed (without locking other
 tabs); input stays paused only for the participating panes while answers are
@@ -183,13 +183,13 @@ off.
 ## Project rules for Claude and Codex
 
 Claude continues to use its normal project-instruction behavior. For Codex, the
-default `claudeTmux.codexReadClaudeRules` option adds a launch instruction to
+default `tmuxAgents.codexReadClaudeRules` option adds a launch instruction to
 recursively read every Markdown file under `.claude/`, including nested files,
 before doing work and again when relevant rules change. No `AGENTS.md` is
 generated and no `.claude` file is altered.
 
 This bridge occupies the per-launch Codex `developer_instructions` value. An
-explicit value in `claudeTmux.codexArgs` wins and triggers a one-time warning;
+explicit value in `tmuxAgents.codexArgs` wins and triggers a one-time warning;
 global developer instructions are replaced for bridged launches. Put the shared
 project constraints in `.claude`, or disable the bridge and merge them manually.
 
@@ -202,7 +202,7 @@ read xterm modifyOtherKeys. Plain `Enter` still submits.
 
 You do **not** need `set -g extended-keys on` in `~/.tmux.conf` for this, even
 though pi's own documentation asks for it. That setting controls how tmux
-translates keys from a terminal; AgentMux writes the bytes straight into the
+translates keys from a terminal; TmuxAgents writes the bytes straight into the
 pane and never asks tmux to translate anything. The line in your `.tmux.conf`
 still matters if you attach to the same session from a real terminal.
 
@@ -213,7 +213,7 @@ wrong sequence types visible junk into the input box, so it is never guessed.
 ## Scroll and input
 
 - Mouse wheel and the scrollbar load and navigate up to
-  `claudeTmux.scrollbackLines` on demand. Normal live refreshes capture only the
+  `tmuxAgents.scrollbackLines` on demand. Normal live refreshes capture only the
   current pane, which keeps Codex input responsive.
 - If tmux history is empty, wheel movement forwards page navigation to the agent TUI.
 - `Shift+PageUp` and `Shift+PageDown` scroll the mirror by one viewport.
@@ -234,7 +234,7 @@ kill, the extension checks that tmux reports `session_path` equal to the current
 workspace root. Tmux targets also use exact-name syntax.
 
 A session started with **New Agent in Folder…** runs in a subfolder, so its
-`session_path` is not the root. It carries `@agentmux_root`, the workspace that
+`session_path` is not the root. It carries `@tmux_agents_root`, the workspace that
 started it, and is accepted only when that stamp names this workspace and the
 path lies inside it. A session in a subfolder without the stamp is never
 adopted (it may be another project nested in this one), and a stamped one is
@@ -250,9 +250,9 @@ workspace's tmux sessions…**.
 No workspace means no operation: the view asks you to open a folder and does not
 use the home directory as a fallback. Multi-root workspaces use the first root.
 
-**Free mode is the deliberate exception.** A `claudeTmux.customAgents` entry with
+**Free mode is the deliberate exception.** A `tmuxAgents.customAgents` entry with
 a `session` name mirrors a tmux session you started yourself, wherever it lives —
-that is the point of the mode. Because AgentMux did not create it, it is also
+that is the point of the mode. Because TmuxAgents did not create it, it is also
 excluded from everything that destroys: it is never created, restarted or
 resumed over, never offered by **Manage this workspace's tmux sessions…**, and
 never listed by **Clean up this project's leftover tmux sessions…**. The single
@@ -261,20 +261,20 @@ Add one from the **＋** at the end of the tab strip: under the list of agents
 there is **Mirror a tmux session…**, which shows every running tmux session with
 its path and remembers the mirror **for this window only** — it is stored in
 workspace state, so it cannot appear in your other windows or leak into a
-shared settings file. Writing a `session` entry into `claudeTmux.customAgents`
+shared settings file. Writing a `session` entry into `tmuxAgents.customAgents`
 by hand is the deliberate way to share a mirror: it then follows the setting's
 scope (user settings = every window). **Remove a custom agent…** appears next
 to it once you have one, and lists each entry with its scope. Both are also in
-the palette, as **AgentMux: Mirror an existing tmux session (free mode)…**.
+the palette, as **TmuxAgents: Mirror an existing tmux session (free mode)…**.
 
-A terminal-side equivalent exists: `tmux set-option @agentmux_adopt 1` on a
+A terminal-side equivalent exists: `tmux set-option @tmux_agents_adopt 1` on a
 session is picked up within seconds and remembered for this window only — the
 flag is cleared on adoption, so no second window claims the session. Set the
 option to any other string to choose the tab label
-(`tmux set-option @agentmux_adopt "Build server"`). Sessions AgentMux already
+(`tmux set-option @tmux_agents_adopt "Build server"`). Sessions TmuxAgents already
 drives or mirrors are never re-adopted.
 
-If that list is empty, nothing is broken — sessions AgentMux already drives are
+If that list is empty, nothing is broken — sessions TmuxAgents already drives are
 filtered out of it, so if the only tmux session on the machine is already an
 agent tab there is nothing left to mirror. Start the session first:
 
@@ -290,7 +290,7 @@ like any built-in agent.
 ## Restoring sessions after a restart
 
 tmux keeps nothing across a reboot: when the host restarts, every agent session
-is gone. Set `claudeTmux.restoreAfterReboot` to have AgentMux bring them back:
+is gone. Set `tmuxAgents.restoreAfterReboot` to have TmuxAgents bring them back:
 
 | Value | What happens |
 | --- | --- |
@@ -307,10 +307,10 @@ What does **not** come back: scrollback, a draft you had not sent, and whatever
 tool call was running when the host went down. The agent picks up the
 conversation, not the interrupted work, so tell it to continue.
 
-- A session you killed from AgentMux is not restored. Neither is one whose agent
+- A session you killed from TmuxAgents is not restored. Neither is one whose agent
   had already quit, nor a mirrored (free mode) session.
 - *Discard* forgets the offer. If you change your mind, run
-  **AgentMux: Restore sessions lost to a host restart…** before closing the window.
+  **TmuxAgents: Restore sessions lost to a host restart…** before closing the window.
 - Restoring starts every agent at once, which uses tokens and quota: that is why
   `ask` exists.
 - It happens when the side bar opens in that workspace, not when the host boots.
@@ -325,19 +325,19 @@ The footer and each tab show a discreet state:
 - **idle**: the session exists without detected activity;
 - **stopped**: no matching workspace session exists.
 
-With `claudeTmux.stateHooks` on (default), managed launches also install Claude
+With `tmuxAgents.stateHooks` on (default), managed launches also install Claude
 Code lifecycle hooks, Codex's native lifecycle hooks, an OpenCode plugin and a
 pi extension that stamp the true state and current tool into tmux pane options —
 the heuristics then only fill gaps. Each integration acts only on panes carrying
-`AGENTMUX=1`. Run **AgentMux: Agent integrations: show, install or remove…** to
+`TMUX_AGENTS=1`. Run **TmuxAgents: Agent integrations: show, install or remove…** to
 see every one of them: where it lives, whether it is installed and up to date,
-and what it is for. **AgentMux: Remove agent integrations** deletes them all in
+and what it is for. **TmuxAgents: Remove agent integrations** deletes them all in
 one step.
 
 Codex is the one that needs a keypress: its hooks are passed at launch with
 `-c`, and Codex asks once to trust the command set ("N hooks need review before
 they can run" — press `t`). Until you do, they stay inactive and Codex's
-`notify` program still reports `done`; AgentMux shows the tab as *needs input*
+`notify` program still reports `done`; TmuxAgents shows the tab as *needs input*
 while that prompt is up. Nothing is written to your `config.toml` except the
 trust record Codex itself writes. When
 hooks are unavailable, `working` starts on a submitted Enter and `finished`
@@ -358,7 +358,7 @@ Anthropic's OAuth usage endpoint when a fresh `~/.claude/.credentials.json`
 token exists; Antigravity reports through `agy -p /usage` — its own signed-in
 CLI, no auth on our side. When the CodexBar CLI is installed it adds whatever
 providers nothing else reached — devin, opencode subscriptions and the ~100
-more it supports — but nothing requires it. `claudeTmux.usageLimits` switches
+more it supports — but nothing requires it. `tmuxAgents.usageLimits` switches
 the bars off. These fields reuse existing snapshots and local file
 reads and do not add another tmux process. A single status bar item mirrors the same state across
 all of VS Code: all present agents are listed in its tooltip, and clicking it
@@ -390,10 +390,10 @@ decayed to idle behind an open transcript.
 
 Two commands explain a verdict:
 
-- **AgentMux: Explain the active agent's state** — which signal won (a hook, a
+- **TmuxAgents: Explain the active agent's state** — which signal won (a hook, a
   rule, or decay), the regions the current frame was cut into, and what every
   rule made of them.
-- **AgentMux: Explain a captured screen** — the same report against a file, with
+- **TmuxAgents: Explain a captured screen** — the same report against a file, with
   no tmux involved:
 
   ```bash
@@ -403,13 +403,13 @@ Two commands explain a verdict:
   Useful because a misfiring rule is usually gone by the time you go looking,
   and because the file travels: capture on one machine, explain on another.
 
-Any rule can be replaced in `claudeTmux.detectionRules`; see the README for the
+Any rule can be replaced in `tmuxAgents.detectionRules`; see the README for the
 regions, priorities and guards.
 
 ## Getting to the right agent
 
 With several tabs, "next agent" is rarely what you want. Press
-`Ctrl/Cmd+Shift+Alt+A` (**AgentMux: Go to the agent that needs you**) to jump to
+`Ctrl/Cmd+Shift+Alt+A` (**TmuxAgents: Go to the agent that needs you**) to jump to
 whichever agent is blocked on you, or failing that the most recent completion.
 **Go to agent…** (`Ctrl/Cmd+Shift+Alt+G`) opens a picker with every running
 agent and its status, an entry to start a new one, and the agents in other
@@ -417,7 +417,7 @@ workspaces. `Ctrl/Cmd+Shift+Alt+J` / `K` walk the running agents,
 `Ctrl/Cmd+Shift+Alt+1…9` jump to the Nth one, `Ctrl/Cmd+Shift+Alt+L` (**Go back
 to the previous agent**) toggles between the last two you used, and
 `Ctrl/Cmd+Shift+Alt+N` starts a new instance. All of them work from anywhere in
-the window and can be rebound in *Keyboard Shortcuts*. **AgentMux: Keyboard
+the window and can be rebound in *Keyboard Shortcuts*. **TmuxAgents: Keyboard
 shortcuts…** (also in the view's `…` menu) lists all of them, together with
 the keys the side bar handles itself. Clicking the
 status bar item does the same thing as the first command when something wants
@@ -428,7 +428,7 @@ names one. When that command is a plain interpreter (`node`, `python`, `bun`,
 `deno`), only the pane title may identify it — otherwise every Node or Python
 process running in the folder would appear as an agent tab. Hermes runs as
 `python` and does not set a title, so a Hermes you start yourself outside
-AgentMux will not be adopted; one AgentMux starts is unaffected.
+TmuxAgents will not be adopted; one TmuxAgents starts is unaffected.
 
 ## Troubleshooting
 
@@ -438,25 +438,25 @@ AgentMux will not be adopted; one AgentMux starts is unaffected.
 - **The tmux still exists but its tab disappeared**: the Claude/Codex TUI exited
   to its shell. Use `+` to start it again; handoffs are never sent to that shell.
 - **Codex has no history**: keep the default `--no-alt-screen` in
-  `claudeTmux.codexArgs`; older output is still limited by tmux history.
+  `tmuxAgents.codexArgs`; older output is still limited by tmux history.
 - **Claude or Codex command not found**: install the CLI on the extension host
   and ensure it is on the environment `PATH` visible to VS Code.
 - **Remote-SSH starts local tmux**: reinstall the VSIX in the SSH-connected
   window under the remote extension host.
-- **Prompt glyphs are boxes**: set `claudeTmux.fontFamily` to the local Nerd Font
+- **Prompt glyphs are boxes**: set `tmuxAgents.fontFamily` to the local Nerd Font
   used by the integrated terminal.
 - **Wrong size or clipped layout**: use tmux 2.9+ and widen the side bar.
 - **Resume replaces a running agent**: this is intentional and requires a modal
   confirmation; the other agent's tmux session is untouched.
-- **Full Access is too permissive**: set `claudeTmux.codexFullAccess` to `false`.
+- **Full Access is too permissive**: set `tmuxAgents.codexFullAccess` to `false`.
 - **Codex should ignore `.claude` rules**: set
-  `claudeTmux.codexReadClaudeRules` to `false`.
-- **A `_agentmux_ctl_<pid>` tmux session appears in `tmux ls`**: that is the
+  `tmuxAgents.codexReadClaudeRules` to `false`.
+- **A `_tmux_agents_ctl_<pid>` tmux session appears in `tmux ls`**: that is the
   extension's control-mode client parking session; it destroys itself when the
-  client disconnects. Set `claudeTmux.transport` to `poll` to avoid it entirely.
-- **Sluggish or missing pushes over odd setups**: try `claudeTmux.transport`
+  client disconnects. Set `tmuxAgents.transport` to `poll` to avoid it entirely.
+- **Sluggish or missing pushes over odd setups**: try `tmuxAgents.transport`
   `pipe` or `poll`; polling always works everywhere.
-- **Handoff files in `.claude/agentmux`**: transaction files are transient,
+- **Handoff files in `.claude/tmux-agents`**: transaction files are transient,
   gitignored and pruned automatically; `ledger.jsonl` is the Timeline's data and
   can be cleared from the Timeline overlay.
 - **The agent can't write the ACK file**: sandboxed agents fall back to printing

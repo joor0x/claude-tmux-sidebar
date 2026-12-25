@@ -1,6 +1,6 @@
 'use strict';
 
-// ClaudeTmuxView methods:
+// TmuxAgentsView methods:
 // agent status, badges, notifications, the status bar, git delta and rate limits.
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 
@@ -76,7 +76,7 @@ module.exports = {
       hasWorkspace: !!workspaceFolder(),
       arbiterPhase: this.arbiter?.phase || null,
       arbiterParticipants: Array.isArray(this.arbiter?.participants) ? this.arbiter.participants : [],
-      tabSubtitles: cfg().get('tabSubtitles') === true,
+      tabSubtitles: cfg().get('tabSubtitles') !== false,
     });
     this.updateStatusBar();
   },
@@ -102,8 +102,8 @@ module.exports = {
     if (typeof vscode.window.createStatusBarItem !== 'function') return; // test host
     if (!this._statusItem) {
       this._statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 62);
-      this._statusItem.name = 'AgentMux';
-      this._statusItem.command = 'claudeTmux.statusBarCycle';
+      this._statusItem.name = 'TmuxAgents';
+      this._statusItem.command = 'tmuxAgents.statusBarCycle';
       this.context.subscriptions.push(this._statusItem);
     }
     const present = this.presentAgents();
@@ -192,7 +192,7 @@ module.exports = {
       `Switch to ${label}`
     ).then((choice) => {
       if (choice) {
-        vscode.commands.executeCommand('claudeTmux.view.focus');
+        vscode.commands.executeCommand('tmuxAgents.view.focus');
         this.switchAgent(agent);
       }
     });
@@ -305,7 +305,7 @@ module.exports = {
       );
       if (!choice) return;
       if (choice === 'Open') {
-        vscode.commands.executeCommand('claudeTmux.view.focus');
+        vscode.commands.executeCommand('tmuxAgents.view.focus');
         this.switchAgent(agent);
         return;
       }

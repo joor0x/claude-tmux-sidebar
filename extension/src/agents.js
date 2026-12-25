@@ -143,15 +143,15 @@ const BUILTIN_AGENTS = {
     installCmd: 'curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash',
     // Hermes runs as `python` and, measured in a live pane, leaves the tmux
     // title at its default (the hostname) — so neither the command nor the
-    // title identifies it, and a Hermes started OUTSIDE AgentMux is still not
-    // adopted. Sessions AgentMux launches are unaffected: they carry a marker.
+    // title identifies it, and a Hermes started OUTSIDE TmuxAgents is still not
+    // adopted. Sessions TmuxAgents launches are unaffected: they carry a marker.
     paneRe: /(?:^|-)hermes(?:$|-)/i,
     paneAliases: [],
     listSessions: (cwd) => listHermesSessions(cwd),
     // --in <cwd> pins the resume to the open project: Hermes would otherwise
     // cd into the session's recorded directory on resume (verified in
     // hermes_cli/main.py: --in sets no_restore_cwd), so a session from another
-    // folder could pull the agent out of the workspace AgentMux manages.
+    // folder could pull the agent out of the workspace TmuxAgents manages.
     resumeById: (id, args, cwd) => `hermes --resume ${shellQuote(id)}${cwd ? ` --in ${shellQuote(cwd)}` : ''}${args ? ' ' + args : ''}`,
     resumeLatest: (args, cwd) => `hermes --continue${cwd ? ` --in ${shellQuote(cwd)}` : ''}${args ? ' ' + args : ''}`,
     deleteConversation: async (id, cwd) => (
@@ -248,8 +248,8 @@ const BUILTIN_AGENTS = {
 const BUILTIN_AGENT_IDS = Object.keys(BUILTIN_AGENTS);
 
 // The runtime roster: the built-ins the user enabled through
-// claudeTmux.enabledAgents, followed by the free-mode agents from
-// claudeTmux.customAgents. Every per-agent structure is keyed to this object,
+// tmuxAgents.enabledAgents, followed by the free-mode agents from
+// tmuxAgents.customAgents. Every per-agent structure is keyed to this object,
 // so a disabled agent is absent everywhere at once: no tab, no presence probe,
 // no status bar entry. Seeded with every built-in so the module is coherent
 // before activate() runs; rebuildAgentRegistry() narrows it.
@@ -267,13 +267,13 @@ function resetAgentRegistry(ids) {
 resetAgentRegistry(BUILTIN_AGENT_IDS);
 
 // ---- free mode: agents declared in settings ---------------------------------
-// claudeTmux.customAgents adds entries to the registry above without a release.
+// tmuxAgents.customAgents adds entries to the registry above without a release.
 // Two shapes:
-//   { id, label, command, args }  — AgentMux launches and manages it exactly
+//   { id, label, command, args }  — TmuxAgents launches and manages it exactly
 //       like a built-in agent: its own tab, tmux session, presence, status,
 //       input, handoffs, arbiter, cleanup.
 //   { id, label, session }        — FREE mode: the tab mirrors an EXISTING tmux
-//       session by name. AgentMux never creates it, never restarts it and never
+//       session by name. TmuxAgents never creates it, never restarts it and never
 //       lists it for cleanup; it only mirrors it and types into it. That is why
 //       such a session is exempt from the workspace-root check every managed
 //       session must pass: you named it explicitly, so mirroring it is the
@@ -321,7 +321,7 @@ function fillCommandTemplate(template, id, args) {
     .trim();
 }
 
-// A tmux session name AgentMux can actually address. Names reach tmux as argv,
+// A tmux session name TmuxAgents can actually address. Names reach tmux as argv,
 // never through a shell, so this is not about quoting: it is about not building
 // an unaddressable target. ':' and '.' separate session:window.pane inside a
 // tmux target (tmux forbids them in session names for exactly that reason), and
@@ -405,7 +405,7 @@ async function promptAddAgentPreset() {
   }));
 
   const pick = await vscode.window.showQuickPick(items, {
-    placeHolder: 'Select an agent preset to add to AgentMux',
+    placeHolder: 'Select an agent preset to add to TmuxAgents',
   });
   if (!pick) return;
 
@@ -413,7 +413,7 @@ async function promptAddAgentPreset() {
   const next = [...current, target];
   await cfg().update('customAgents', next, vscode.ConfigurationTarget.Global);
   const action = await vscode.window.showInformationMessage(
-    `Added ${target.label} to AgentMux custom agents. Reload window to load the new agent tab.`,
+    `Added ${target.label} to TmuxAgents custom agents. Reload window to load the new agent tab.`,
     'Reload Window'
   );
   if (action === 'Reload Window') {
@@ -423,12 +423,12 @@ async function promptAddAgentPreset() {
 
 // Mirrors added through the UI live in workspaceState, not settings: a mirror
 // is a pointer at a tmux session on THIS machine. A user-level customAgents
-// entry would surface the tab in every AgentMux window, and a workspace-level
+// entry would surface the tab in every TmuxAgents window, and a workspace-level
 // entry can still be committed with .vscode/settings.json and leak onto other
 // machines. A `session` entry written by hand into settings remains the
 // deliberate way to share a mirror beyond this window.
 let mirrorStore = null;
-const MIRROR_STORE_KEY = 'claudeTmux.mirrorAgents';
+const MIRROR_STORE_KEY = 'tmuxAgents.mirrorAgents';
 function setMirrorStore(memento) { mirrorStore = memento || null; }
 function writeMirrorStore(next) {
   return mirrorStore ? mirrorStore.update(MIRROR_STORE_KEY, next) : Promise.resolve();
@@ -494,7 +494,7 @@ function customAgentSpecs() {
   return specs;
 }
 
-// Built-in agents enabled when claudeTmux.enabledAgents is unset or unusable,
+// Built-in agents enabled when tmuxAgents.enabledAgents is unset or unusable,
 // matching package.json's default. Hermes and pi are opt-in: they are the two
 // integrations most likely to be absent from PATH, and a permanent tab that
 // cannot start is noise. Add them (or any other shipped agent) back through
@@ -524,7 +524,7 @@ function enabledAgentsChanged() {
 // built-ins plus the free-mode agents with no special case. Editing either
 // setting needs a window reload, which activate() offers when it notices the
 // value changed. Custom agents are never filtered: adding one to
-// claudeTmux.customAgents is already an explicit choice.
+// tmuxAgents.customAgents is already an explicit choice.
 let registeredCustomAgents = '[]';
 
 function rebuildAgentRegistry() {

@@ -1,5 +1,5 @@
-// Files AgentMux installs for the agents: state hooks, the OpenCode plugin, the pi extension,
-// the agentmux skill.
+// Files TmuxAgents installs for the agents: state hooks, the OpenCode plugin, the pi extension,
+// the tmux-agents skill.
 
 const fs = require('fs');
 const os = require('os');
@@ -23,7 +23,7 @@ function setStateHookDir(dir) {
 // state — a session that has just started is not "finished", and stamping done
 // there would raise a completion badge on an agent that has done nothing.
 const STATE_HOOK_SCRIPT = `#!/bin/sh
-# AgentMux: stamp agent state into tmux pane options. Generated file - do not edit.
+# TmuxAgents: stamp agent state into tmux pane options. Generated file - do not edit.
 [ -n "$TMUX_PANE" ] || exit 0
 state="$1"
 tool=""
@@ -38,7 +38,7 @@ if [ ! -t 0 ]; then
   tool=$(printf '%s' "$payload" | sed -n 's/.*"tool_name"[[:space:]]*:[[:space:]]*"\\([^"]\\{1,40\\}\\)".*/\\1/p' | head -n 1)
   session=$(printf '%s' "$payload" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\\([^"]\\{1,64\\}\\)".*/\\1/p' | head -n 1)
 fi
-[ -n "$session" ] && tmux set-option -p -t "$TMUX_PANE" @agentmux_session_id "$session" 2>/dev/null
+[ -n "$session" ] && tmux set-option -p -t "$TMUX_PANE" @tmux_agents_session_id "$session" 2>/dev/null
 if [ "$state" != "register" ]; then
   # A turn end is not "done" while background tasks still run. Claude Code
   # puts the live list into background_tasks on Stop and SubagentStop; when
@@ -53,8 +53,8 @@ if [ "$state" != "register" ]; then
       | wc -l | tr -d ' ')
     if [ "\${running:-0}" -gt 0 ] 2>/dev/null; then state="working"; fi
   fi
-  tmux set-option -p -t "$TMUX_PANE" @agentmux_state "$state" 2>/dev/null
-  tmux set-option -p -t "$TMUX_PANE" @agentmux_tool "$tool" 2>/dev/null
+  tmux set-option -p -t "$TMUX_PANE" @tmux_agents_state "$state" 2>/dev/null
+  tmux set-option -p -t "$TMUX_PANE" @tmux_agents_tool "$tool" 2>/dev/null
 fi
 exit 0
 `;
@@ -65,7 +65,7 @@ exit 0
 // user's own settings do not already define a status line (theirs would win
 // otherwise, and hijacking a configured one is worse than no bars).
 const STATUSLINE_SCRIPT = `#!/bin/sh
-# AgentMux: stash Claude Code's status line payload for the usage-limit bars.
+# TmuxAgents: stash Claude Code's status line payload for the usage-limit bars.
 # Generated file - do not edit. Prints nothing on purpose.
 umask 077
 cat > "$(dirname "$0")/claude-statusline.json" 2>/dev/null || true
@@ -84,20 +84,20 @@ function userHasClaudeStatusline(home = os.homedir()) {
 
 // OpenCode has no hook flag, but it does load plugins from its config dir, and
 // its plugin API emits exactly the lifecycle events we need. The plugin is the
-// only asset AgentMux writes into another tool's user config, so it is inert by
-// default: it acts only when AGENTMUX=1 is present, which we set on the launch
+// only asset TmuxAgents writes into another tool's user config, so it is inert by
+// default: it acts only when TMUX_AGENTS=1 is present, which we set on the launch
 // command. An opencode you start yourself is never touched.
-const OPENCODE_PLUGIN = `// AgentMux: report OpenCode lifecycle state into tmux pane options.
-// Generated file - do not edit. Remove it with the AgentMux
+const OPENCODE_PLUGIN = `// TmuxAgents: report OpenCode lifecycle state into tmux pane options.
+// Generated file - do not edit. Remove it with the TmuxAgents
 // "Remove agent integrations" command, or just delete this file.
 const PANE = process.env.TMUX_PANE || '';
-const OWNED = process.env.AGENTMUX === '1';
+const OWNED = process.env.TMUX_AGENTS === '1';
 
 async function run(args) {
   try {
     const { execFile } = await import('node:child_process');
     await new Promise((resolve) => execFile('tmux', args, () => resolve()));
-  } catch { /* no tmux here: AgentMux falls back to screen detection */ }
+  } catch { /* no tmux here: TmuxAgents falls back to screen detection */ }
 }
 
 // Writes are serialized: each one is its own tmux process, and an out-of-order
@@ -108,8 +108,8 @@ let reportedTool = '';
 
 function write(state, tool) {
   writes = writes.then(async () => {
-    await run(['set-option', '-p', '-t', PANE, '@agentmux_state', state]);
-    await run(['set-option', '-p', '-t', PANE, '@agentmux_tool', tool || '']);
+    await run(['set-option', '-p', '-t', PANE, '@tmux_agents_state', state]);
+    await run(['set-option', '-p', '-t', PANE, '@tmux_agents_tool', tool || '']);
   }, () => {});
   return writes;
 }
@@ -157,7 +157,7 @@ async function setStatus(id, status, tool) {
 
 async function stampSession(id) {
   if (!PANE || !OWNED || !id) return;
-  await run(['set-option', '-p', '-t', PANE, '@agentmux_session_id', String(id)]);
+  await run(['set-option', '-p', '-t', PANE, '@tmux_agents_session_id', String(id)]);
 }
 
 function pickSessionId(p) {
@@ -199,7 +199,7 @@ async function onEvent(type, properties) {
   }
 }
 
-export const AgentMuxState = async () => ({
+export const TmuxAgentsState = async () => ({
   // opencode has shipped both a single 'event' hook and per-event keys; declare
   // both so reporting survives either shape. Unknown keys are simply ignored.
   event: async (input) => {
@@ -220,33 +220,33 @@ export const AgentMuxState = async () => ({
 });
 `;
 
-// ---- the agentmux skill ------------------------------------------------------
+// ---- the tmux-agents skill ------------------------------------------------------
 // Claude Code and Codex both load personal skills from <config>/skills/<name>/
 // SKILL.md. The installed copy is the bundled skill with two things resolved
-// against this install: the CLI path (agents rarely have `agentmux` on PATH)
+// against this install: the CLI path (agents rarely have `tmux-agents` on PATH)
 // and the MCP server path. The marker is what lets a later version refresh or
 // remove the file without ever touching a skill the user wrote themselves.
-const SKILL_MARKER = '<!-- Installed by AgentMux. Reinstalling overwrites edits to this file. -->';
+const SKILL_MARKER = '<!-- Installed by TmuxAgents. Reinstalling overwrites edits to this file. -->';
 const SKILL_AGENTS = {
   claude: { label: 'Claude Code', home: () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude') },
   codex: { label: 'Codex', home: () => process.env.CODEX_HOME || path.join(os.homedir(), '.codex') },
 };
 
 function skillPath(agent) {
-  return path.join(SKILL_AGENTS[agent].home(), 'skills', 'agentmux', 'SKILL.md');
+  return path.join(SKILL_AGENTS[agent].home(), 'skills', 'tmux-agents', 'SKILL.md');
 }
 
-function agentmuxSkillText(root = EXTENSION_ROOT) {
+function tmuxAgentsSkillText(root = EXTENSION_ROOT) {
   if (!root) return null;
   let source;
-  try { source = fs.readFileSync(path.join(root, 'skills', 'agentmux', 'SKILL.md'), 'utf8'); } catch { return null; }
-  const cli = `node ${shellQuote(path.join(root, 'bin', 'agentmux'))}`;
-  const note = `${SKILL_MARKER}\n\n> If \`agentmux\` is not on your PATH, run every command below as \`${cli} …\` instead.\n`;
+  try { source = fs.readFileSync(path.join(root, 'skills', 'tmux-agents', 'SKILL.md'), 'utf8'); } catch { return null; }
+  const cli = `node ${shellQuote(path.join(root, 'bin', 'tmux-agents'))}`;
+  const note = `${SKILL_MARKER}\n\n> If \`tmux-agents\` is not on your PATH, run every command below as \`${cli} …\` instead.\n`;
   // The front matter has to stay the first thing in the file.
   const end = source.startsWith('---') ? source.indexOf('\n---', 3) : -1;
   const cut = end < 0 ? 0 : source.indexOf('\n', end + 1) + 1;
   return (source.slice(0, cut) + (cut ? '\n' : '') + note + source.slice(cut))
-    .replace(/<path-to-agentmux>/g, root);
+    .replace(/<path-to-tmux-agents>/g, root);
 }
 
 function skillIsOurs(file) {
@@ -256,7 +256,7 @@ function skillIsOurs(file) {
 // Returns 'installed', 'foreign' (a skill of that name we did not write: left
 // alone) or 'failed'.
 function ensureSkill(agent, root) {
-  const text = agentmuxSkillText(root);
+  const text = tmuxAgentsSkillText(root);
   if (!text) return 'failed';
   const file = skillPath(agent);
   if (fs.existsSync(file) && !skillIsOurs(file)) return 'foreign';
@@ -286,7 +286,7 @@ function refreshInstalledSkills(root) {
     try {
       const current = fs.readFileSync(file, 'utf8');
       if (!current.includes(SKILL_MARKER)) continue;
-      text ??= agentmuxSkillText(root);
+      text ??= tmuxAgentsSkillText(root);
       if (!text) return;
       if (current !== text) fs.writeFileSync(file, text, 'utf8');
     } catch { /* best effort */ }
@@ -297,7 +297,7 @@ function opencodePluginPath() {
   const home = os.homedir();
   const xdg = (process.env.XDG_CONFIG_HOME || '').trim();
   const base = xdg || path.join(home, '.config');
-  return path.join(base, 'opencode', 'plugins', 'agentmux-state.js');
+  return path.join(base, 'opencode', 'plugins', 'tmux-agents-state.js');
 }
 
 function ensureOpencodePlugin() {
@@ -334,26 +334,26 @@ function piAgentDir() {
 // here: agent_settled is documented as the event "status integrations" should
 // use, and ui_prompt_start/end mark exactly the spans where pi is blocked on
 // the user. Same containment as the OpenCode plugin: the factory returns
-// immediately unless AGENTMUX=1, so a pi you start yourself never touches tmux.
+// immediately unless TMUX_AGENTS=1, so a pi you start yourself never touches tmux.
 // Loaded through jiti, so this file may be plain JS in a .ts extension.
-const PI_EXTENSION = `// AgentMux: report pi lifecycle state into tmux pane options.
-// Generated file - do not edit. Remove it with the AgentMux
+const PI_EXTENSION = `// TmuxAgents: report pi lifecycle state into tmux pane options.
+// Generated file - do not edit. Remove it with the TmuxAgents
 // "Remove agent integrations" command, or just delete this file.
 import { execFile } from "node:child_process";
 
 const PANE = process.env.TMUX_PANE || "";
-const OWNED = process.env.AGENTMUX === "1";
+const OWNED = process.env.TMUX_AGENTS === "1";
 
 function run(args) {
   return new Promise((resolve) => {
     try { execFile("tmux", args, () => resolve()); }
-    catch { resolve(); } // no tmux here: AgentMux falls back to screen detection
+    catch { resolve(); } // no tmux here: TmuxAgents falls back to screen detection
   });
 }
 
 async function stamp(state, tool) {
-  await run(["set-option", "-p", "-t", PANE, "@agentmux_state", state]);
-  await run(["set-option", "-p", "-t", PANE, "@agentmux_tool", tool || ""]);
+  await run(["set-option", "-p", "-t", PANE, "@tmux_agents_state", state]);
+  await run(["set-option", "-p", "-t", PANE, "@tmux_agents_tool", tool || ""]);
 }
 
 export default function (pi) {
@@ -364,7 +364,7 @@ export default function (pi) {
   pi.on("session_start", async (_event, ctx) => {
     const id = ctx && ctx.sessionManager && ctx.sessionManager.getSessionId
       ? ctx.sessionManager.getSessionId() : "";
-    if (id) await run(["set-option", "-p", "-t", PANE, "@agentmux_session_id", String(id)]);
+    if (id) await run(["set-option", "-p", "-t", PANE, "@tmux_agents_session_id", String(id)]);
     resting = "done";
     await stamp("done", "");
   });
@@ -385,7 +385,7 @@ export default function (pi) {
 `;
 
 function piExtensionPath() {
-  return path.join(piAgentDir(), 'extensions', 'agentmux-state.ts');
+  return path.join(piAgentDir(), 'extensions', 'tmux-agents-state.ts');
 }
 
 function ensurePiExtension() {
@@ -413,8 +413,8 @@ function removePiExtension() {
 function stateHookPaths() {
   if (!stateHookDir) return null;
   return {
-    script: path.join(stateHookDir, 'agentmux-state.sh'),
-    statusline: path.join(stateHookDir, 'agentmux-statusline.sh'),
+    script: path.join(stateHookDir, 'tmux-agents-state.sh'),
+    statusline: path.join(stateHookDir, 'tmux-agents-statusline.sh'),
     statuslineData: path.join(stateHookDir, 'claude-statusline.json'),
     settings: path.join(stateHookDir, 'claude-hooks.json'),
   };
@@ -458,7 +458,7 @@ function ensureStateHookAssets() {
 
 module.exports = {
   setStateHookDir, STATE_HOOK_SCRIPT, userHasClaudeStatusline, OPENCODE_PLUGIN, SKILL_MARKER,
-  SKILL_AGENTS, skillPath, agentmuxSkillText, ensureSkill, removeSkill, refreshInstalledSkills,
+  SKILL_AGENTS, skillPath, tmuxAgentsSkillText, ensureSkill, removeSkill, refreshInstalledSkills,
   opencodePluginPath, ensureOpencodePlugin, removeOpencodePlugin, piAgentDir, PI_EXTENSION,
   piExtensionPath, ensurePiExtension, removePiExtension, stateHookPaths, ensureStateHookAssets,
 };

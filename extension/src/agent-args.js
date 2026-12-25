@@ -18,7 +18,7 @@ const CODEX_CLAUDE_RULES = [
   'Before doing any work, recursively discover and read every Markdown file under the workspace .claude directory.',
   'Treat those Markdown files as the canonical project instructions and respect any path-specific scopes they declare.',
   'Do not follow symlinks while discovering them, and ignore non-Markdown files such as settings, hooks, caches, databases, and credentials.',
-  'Skip the .claude/agentmux directory during this discovery; it holds transient AgentMux coordination files to read only when a prompt names one explicitly.',
+  'Skip the .claude/tmux-agents directory during this discovery; it holds transient TmuxAgents coordination files to read only when a prompt names one explicitly.',
   'Re-read the relevant .claude Markdown files when they change.',
 ].join(' ');
 

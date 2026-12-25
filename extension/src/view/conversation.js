@@ -1,6 +1,6 @@
 'use strict';
 
-// ClaudeTmuxView methods:
+// TmuxAgentsView methods:
 // copying a tab's full conversation to the clipboard or opening it in an editor file.
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 

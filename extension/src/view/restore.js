@@ -1,11 +1,11 @@
 'use strict';
 
-// ClaudeTmuxView methods:
+// TmuxAgentsView methods:
 // keeping the restore manifest in step with the running sessions, and creating
 // those sessions again after the tmux server went away with the host.
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 //
-// Off unless claudeTmux.restoreAfterReboot says otherwise: with the setting at
+// Off unless tmuxAgents.restoreAfterReboot says otherwise: with the setting at
 // "off" nothing here talks to tmux and nothing is stored.
 
 const vscode = require('vscode');
@@ -29,7 +29,7 @@ module.exports = {
   //   busy         — a restore is creating sessions right now
   //   offer        — the entries last offered, kept so the command can still
   //                  restore them after the notification was dismissed
-  //   forgotten    — sessions killed from AgentMux since the last sync
+  //   forgotten    — sessions killed from TmuxAgents since the last sync
   //   missingSince — see syncEntries
   restoreState() {
     if (!this._restore) {
@@ -60,8 +60,8 @@ module.exports = {
     if (session && this.restoreSetting() !== 'off') this.restoreState().forgotten.add(session);
   },
 
-  // The sessions AgentMux runs in this workspace right now, as manifest
-  // entries. Mirrored (free mode) sessions are the user's own: AgentMux did not
+  // The sessions TmuxAgents runs in this workspace right now, as manifest
+  // entries. Mirrored (free mode) sessions are the user's own: TmuxAgents did not
   // start them and does not know how to.
   liveRestoreEntries() {
     const entries = [];
@@ -179,7 +179,7 @@ module.exports = {
       offered = true;
       this.offerRestore(plan, rebooted);
     } catch (error) {
-      console.error('AgentMux: restore check failed:', error);
+      console.error('TmuxAgents: restore check failed:', error);
     } finally {
       if (!offered) r.checked = true;
     }
@@ -208,7 +208,7 @@ module.exports = {
         r.written = null;
       }
     } catch (error) {
-      console.error('AgentMux: restore failed:', error);
+      console.error('TmuxAgents: restore failed:', error);
     } finally {
       r.checked = true;
     }
@@ -229,10 +229,10 @@ module.exports = {
       const manifest = r.offer || this.readRestoreManifest();
       plan = await this.planRestoreNow(manifest);
       if (!plan) {
-        if (announce) vscode.window.showWarningMessage('AgentMux: tmux did not answer, so no session was restored.');
+        if (announce) vscode.window.showWarningMessage('TmuxAgents: tmux did not answer, so no session was restored.');
         return 0;
       }
-      const previousActive = this.context.workspaceState.get('claudeTmux.activeAgent');
+      const previousActive = this.context.workspaceState.get('tmuxAgents.activeAgent');
       const used = new Set();
       const listings = new Map(); // agent type + folder → past conversation ids
       for (const entry of plan.entries) {
@@ -282,7 +282,7 @@ module.exports = {
       for (const { entry, reason } of plan.skipped) parts.push(`${this.restoreEntryLabel(entry)} skipped: ${reason}.`);
       if (!parts.length) parts.push('Nothing to restore: every recorded session is already running.');
       const show = failed.length || plan.skipped.length ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
-      show(`AgentMux: ${parts.join(' ')}`);
+      show(`TmuxAgents: ${parts.join(' ')}`);
     }
     this.pollPresence(true);
     return restored.length;
@@ -298,8 +298,8 @@ module.exports = {
     const manifest = r.offer || this.readRestoreManifest();
     if (!manifest.entries.length) {
       vscode.window.showInformationMessage(this.restoreSetting() === 'off'
-        ? 'AgentMux: nothing to restore. Sessions are recorded only while claudeTmux.restoreAfterReboot is "ask" or "auto".'
-        : 'AgentMux: nothing to restore for this workspace.');
+        ? 'TmuxAgents: nothing to restore. Sessions are recorded only while tmuxAgents.restoreAfterReboot is "ask" or "auto".'
+        : 'TmuxAgents: nothing to restore for this workspace.');
       return;
     }
     r.checked = true;

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs the agent-bus CLI and skill for the local agents, and optionally the
-# AgentMux extension.
+# TmuxAgents extension.
 #
 #   scripts/install.sh            CLI + skill
 #   scripts/install.sh --vsix     also package extension/ and install the .vsix
@@ -67,7 +67,7 @@ if [ "$with_vsix" = 1 ]; then
   command -v npm >/dev/null || { echo "npm is required for --vsix" >&2; exit 1; }
   cd "$ROOT/extension"
   [ -d node_modules ] || npm ci
-  vsix="$ROOT/extension/agentmux.vsix"
+  vsix="$ROOT/extension/tmux-agents.vsix"
   npm run --silent package -- --out "$vsix"
   editor="${VSCODE_BIN:-}"
   if [ -z "$editor" ]; then

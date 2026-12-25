@@ -183,11 +183,11 @@ function privateRuntimeDir() {
     try {
       const st = fs.lstatSync(process.env.XDG_RUNTIME_DIR);
       if (st.isDirectory() && !st.isSymbolicLink() && (uid == null || st.uid === uid)) {
-        candidates.push(path.join(process.env.XDG_RUNTIME_DIR, 'agentmux'));
+        candidates.push(path.join(process.env.XDG_RUNTIME_DIR, 'tmux-agents'));
       }
     } catch { /* ignore unusable XDG_RUNTIME_DIR */ }
   }
-  candidates.push(path.join(os.tmpdir(), uid != null ? `agentmux-${uid}` : `agentmux-${process.pid}`));
+  candidates.push(path.join(os.tmpdir(), uid != null ? `tmux-agents-${uid}` : `tmux-agents-${process.pid}`));
   for (const dir of candidates) {
     try {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -199,7 +199,7 @@ function privateRuntimeDir() {
       return dir;
     } catch { /* try next candidate */ }
   }
-  _privateRuntimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentmux-'));
+  _privateRuntimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-agents-'));
   try { fs.chmodSync(_privateRuntimeDir, 0o700); } catch { /* best effort */ }
   return _privateRuntimeDir;
 }

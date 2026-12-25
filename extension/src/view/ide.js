@@ -1,6 +1,6 @@
 'use strict';
 
-// ClaudeTmuxView methods:
+// TmuxAgentsView methods:
 // keeping Claude sessions connected to this window's IDE.
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 
@@ -20,7 +20,7 @@ const { agentSessionInfo } = require('../launch');
 // with a lock file, ~/.claude/ide/<port>.lock, holding that window's
 // workspaceFolders. A `claude` started with `--ide` (or autoConnectIde) connects
 // ONCE, at startup, and only if such a lock already covers its cwd. Two
-// situations leave an AgentMux session unconnected:
+// situations leave an TmuxAgents session unconnected:
 //  - a session launched or resumed while the window was still opening, before
 //    the extension wrote its lock (fixed by waiting for the lock before launch);
 //  - a session that outlived its IDE: a window reload or editor restart brings
@@ -174,7 +174,7 @@ module.exports = {
         if (outcome === 'already' || verified === true || (outcome === 'sent' && verified === null)) {
           ide.checked.set(agent, identity);
           ide.pending.delete(agent);
-          if (outcome === 'sent') vscode.window.setStatusBarMessage?.(`AgentMux: ${this.instanceLabel(agent)} reconnected to ${lock.ideName}`, 4000);
+          if (outcome === 'sent') vscode.window.setStatusBarMessage?.(`TmuxAgents: ${this.instanceLabel(agent)} reconnected to ${lock.ideName}`, 4000);
         }
       }
     } catch (error) {

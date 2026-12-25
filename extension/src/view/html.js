@@ -1,6 +1,6 @@
 'use strict';
 
-// ClaudeTmuxView methods:
+// TmuxAgentsView methods:
 // the webview markup.
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 
@@ -43,7 +43,7 @@ module.exports = {
     const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
       .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     // canStart is false for a free-mode agent: its session is the user's, so
-    // there is nothing for AgentMux to launch or resume — the tab simply
+    // there is nothing for TmuxAgents to launch or resume — the tab simply
     // appears once that session is running.
     const roster = AGENT_IDS.map((agent) => ({
       id: agent,
@@ -191,7 +191,7 @@ module.exports = {
 
     <div id="handoff-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="handoff-title">
       <div class="modal-card">
-        <div class="modal-title" id="handoff-title">AgentMux handoff</div>
+        <div class="modal-title" id="handoff-title">TmuxAgents handoff</div>
         <div class="modal-meta" id="handoff-meta"></div>
         <label id="handoff-target-label" for="handoff-target" class="hidden">Hand off to</label>
         <select id="handoff-target" class="hidden"></select>

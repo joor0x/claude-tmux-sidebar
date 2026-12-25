@@ -1,6 +1,6 @@
 'use strict';
 
-// ClaudeTmuxView methods:
+// TmuxAgentsView methods:
 // the refresh loop: sizing, ticking and capturing the active pane.
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 

@@ -105,7 +105,7 @@ html, body {
 .agent-tab:focus-within .tab-close { display: inline-flex; align-items: center; }
 .tab-close:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground, var(--surface-2)); color: var(--vscode-errorForeground, #f48771); }
 .agent-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-/* Label plus, with claudeTmux.tabSubtitles on, the pane-title summary under it. */
+/* Label plus, with tmuxAgents.tabSubtitles on, the pane-title summary under it. */
 .agent-text { display: flex; flex-direction: column; align-items: center; min-width: 0; max-width: 100%; }
 .agent-subtitle {
   display: none;

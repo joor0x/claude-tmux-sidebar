@@ -14,7 +14,7 @@ const rules = {
 };
 
 module.exports = [
-  { ignores: ['node_modules/**', '.claude/**', '.agentmux/**'] },
+  { ignores: ['node_modules/**', '.claude/**', '.tmux-agents/**'] },
   {
     files: ['extension.js', 'src/**/*.js', 'bin/**', 'test/**/*.js', 'eslint.config.js'],
     languageOptions: { ecmaVersion: 2022, sourceType: 'commonjs', globals: globals.node },

@@ -1,6 +1,6 @@
 'use strict';
 
-// ClaudeTmuxView methods:
+// TmuxAgentsView methods:
 // the scriptable commands (send / capture / status / waitFor).
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 
@@ -13,7 +13,7 @@ const { agentSessionInfo } = require('../launch');
 
 module.exports = {
   // ---- scriptable surface --------------------------------------------------------
-  // Commands that take arguments and RETURN values, so AgentMux can be driven
+  // Commands that take arguments and RETURN values, so TmuxAgents can be driven
   // from a keybinding, a task or another extension instead of only by hand.
   // They are ordinary commands, held to the same rules as the side bar: the
   // workspace check and the handoff/arbiter freeze all apply, and the reason

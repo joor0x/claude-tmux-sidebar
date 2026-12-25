@@ -1,6 +1,6 @@
 'use strict';
 
-// ClaudeTmuxView methods:
+// TmuxAgentsView methods:
 // starting, resuming, restarting, killing and cleaning up sessions, and worktrees.
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 
@@ -19,7 +19,7 @@ const {
   agentTypeOf, agentSpec, normalizedWorkspace,
 } = require('../agents');
 const {
-  isWorkspacePath, workspaceRelative, sessionBelongsToWorkspace, agentMuxPrefixes,
+  isWorkspacePath, workspaceRelative, sessionBelongsToWorkspace, tmuxAgentsPrefixes,
 } = require('../sessions');
 const { launchArgs, agentSessionInfo, launchEnvPrefix } = require('../launch');
 
@@ -76,7 +76,7 @@ module.exports = {
     try {
       const isGit = await runFile('git', ['rev-parse', '--is-inside-work-tree'], cwd);
       if (!isGit.ok || isGit.out.trim() !== 'true') return null;
-      const wtDir = path.join(cwd, '.agentmux', 'worktrees', agent);
+      const wtDir = path.join(cwd, '.tmux-agents', 'worktrees', agent);
       if (fs.existsSync(wtDir)) return wtDir;
       fs.mkdirSync(path.dirname(wtDir), { recursive: true });
       const branch = `agent/${agent}`;
@@ -88,8 +88,8 @@ module.exports = {
         try {
           if (fs.existsSync(excludeFile)) {
             const content = fs.readFileSync(excludeFile, 'utf8');
-            if (!content.includes('.agentmux')) {
-              fs.appendFileSync(excludeFile, '\n.agentmux/\n');
+            if (!content.includes('.tmux-agents')) {
+              fs.appendFileSync(excludeFile, '\n.tmux-agents/\n');
             }
           }
         } catch {}
@@ -115,7 +115,7 @@ module.exports = {
   async removeAgentWorktree(agent = this.activeAgent) {
     const cwd = workspaceFolder();
     if (!cwd) return;
-    const wtDir = path.join(cwd, '.agentmux', 'worktrees', agent);
+    const wtDir = path.join(cwd, '.tmux-agents', 'worktrees', agent);
     if (!fs.existsSync(wtDir)) {
       vscode.window.showInformationMessage(`No dedicated worktree found for ${this.instanceLabel(agent)}.`);
       return;
@@ -167,7 +167,7 @@ module.exports = {
     const created = await tmux([
       'new-session', '-d', '-s', s,
       '-x', String(this.cols || 80), '-y', String(this.rows || 24), '-c', cwd,
-      ...(sub ? [';', 'set-option', '-t', s, '@agentmux_root', normalizedWorkspace()] : []),
+      ...(sub ? [';', 'set-option', '-t', s, '@tmux_agents_root', normalizedWorkspace()] : []),
     ]);
     if (!created.ok) {
       if (await sessionBelongsToWorkspace(s)) return this.tick(true);
@@ -227,20 +227,20 @@ module.exports = {
     const type = agentTypeOf(agent) || agent;
     const generation = crypto.randomBytes(12).toString('hex');
     const generationSet = await tmux([
-      'set-option', '-p', '-t', tmuxPaneTarget(name), '@claude_tmux_generation', generation,
+      'set-option', '-p', '-t', tmuxPaneTarget(name), '@tmux_agents_generation', generation,
     ]);
     if (!generationSet.ok) return false;
-    await tmux(['set-option', '-p', '-t', tmuxPaneTarget(name), '@claude_tmux_agent', type]);
-    await tmux(['set-option', '-p', '-t', tmuxPaneTarget(name), '@claude_tmux_running', 'starting']);
-    await tmux(['set-option', '-p', '-t', tmuxPaneTarget(name), '@agentmux_state', '']);
-    await tmux(['set-option', '-p', '-t', tmuxPaneTarget(name), '@agentmux_tool', '']);
+    await tmux(['set-option', '-p', '-t', tmuxPaneTarget(name), '@tmux_agents_agent', type]);
+    await tmux(['set-option', '-p', '-t', tmuxPaneTarget(name), '@tmux_agents_running', 'starting']);
+    await tmux(['set-option', '-p', '-t', tmuxPaneTarget(name), '@tmux_agents_state', '']);
+    await tmux(['set-option', '-p', '-t', tmuxPaneTarget(name), '@tmux_agents_tool', '']);
     // Stamp session-level metadata so multi-instance discovery restores exact
     // agentType, instance ID, and any custom label across restarts.
-    await tmux(['set-option', '-t', name, '@agentmux_agent_type', type]);
-    await tmux(['set-option', '-t', name, '@agentmux_instance', agent]);
+    await tmux(['set-option', '-t', name, '@tmux_agents_agent_type', type]);
+    await tmux(['set-option', '-t', name, '@tmux_agents_instance', agent]);
     const inst = this.instances.get(agent);
     if (inst?.customLabel) {
-      await tmux(['set-option', '-t', name, '@agentmux_label', inst.customLabel]);
+      await tmux(['set-option', '-t', name, '@tmux_agents_label', inst.customLabel]);
     }
     if (cfg().get('tmuxStatusBar') !== false) {
       // Only useful, extension-related facts on the tmux status line for anyone
@@ -249,12 +249,12 @@ module.exports = {
       await tmux(['set-option', '-t', name, 'status-interval', '5']);
       await tmux(['set-option', '-t', name, 'status-right-length', '60']);
       await tmux(['set-option', '-t', name, 'status-right',
-        ` AgentMux · ${escapeTmuxFormat(this.instanceLabel(agent))}#{?@agentmux_state, · #{@agentmux_state},}#{?@agentmux_tool, · #{@agentmux_tool},} `]);
+        ` TmuxAgents · ${escapeTmuxFormat(this.instanceLabel(agent))}#{?@tmux_agents_state, · #{@tmux_agents_state},}#{?@tmux_agents_tool, · #{@tmux_agents_tool},} `]);
     }
-    const cleanup = `tmux set-option -p -t ${shellQuote(tmuxPaneTarget(name))} @claude_tmux_running 0`;
-    // AGENTMUX=1 marks this pane as ours. Integrations that live in a tool's
+    const cleanup = `tmux set-option -p -t ${shellQuote(tmuxPaneTarget(name))} @tmux_agents_running 0`;
+    // TMUX_AGENTS=1 marks this pane as ours. Integrations that live in a tool's
     // own config (the OpenCode plugin) check it before touching anything, so an
-    // agent you start yourself is never affected by AgentMux's presence.
+    // agent you start yourself is never affected by TmuxAgents's presence.
     // Hermes launches additionally carry the per-project profile env (created
     // on first use), so each project gets its own isolated Hermes profile.
     const envPrefix = await launchEnvPrefix(type);
@@ -264,7 +264,7 @@ module.exports = {
     // would never connect.
     if (type === 'claude') await this.waitForOwnIde();
     const sent = await tmux([
-      'send-keys', '-t', tmuxPaneTarget(name), `${envPrefix}AGENTMUX=1 ${command}; ${cleanup}`, 'Enter',
+      'send-keys', '-t', tmuxPaneTarget(name), `${envPrefix}TMUX_AGENTS=1 ${command}; ${cleanup}`, 'Enter',
     ]);
     if (!sent.ok) return false;
     return this.waitForAgentReady(agent, name, 8000);
@@ -276,7 +276,7 @@ module.exports = {
       const info = await agentSessionInfo(agent, name);
       if (info.ready) return true;
       if (info.exists && info.shell) {
-        const marker = await tmux(['show-option', '-pqv', '-t', tmuxPaneTarget(name), '@claude_tmux_running']);
+        const marker = await tmux(['show-option', '-pqv', '-t', tmuxPaneTarget(name), '@tmux_agents_running']);
         if (marker.ok && marker.out.trim() === '0') return false;
       }
       await delay(160);
@@ -294,7 +294,7 @@ module.exports = {
     state.historyMode = false;
     state.historyPending = false;
     this.activeAgent = agent;
-    this.context.workspaceState.update('claudeTmux.activeAgent', agent);
+    this.context.workspaceState.update('tmuxAgents.activeAgent', agent);
     this.postActiveAgent();
     this.postAgents();
     this.pollPresence(true);
@@ -327,7 +327,7 @@ module.exports = {
     const type = agentTypeOf(agent) || agent;
     if (spec.attachSession) {
       vscode.window.showInformationMessage(
-        `${this.instanceLabel(agent)} mirrors the existing tmux session "${spec.attachSession}". AgentMux never restarts a session it did not create.`
+        `${this.instanceLabel(agent)} mirrors the existing tmux session "${spec.attachSession}". TmuxAgents never restarts a session it did not create.`
       );
       return;
     }
@@ -353,14 +353,14 @@ module.exports = {
     if (this.activeAgent === agent) {
       const next = this.presentAgents()[0] || (AGENT_IDS[0] || 'claude');
       this.activeAgent = next;
-      this.context.workspaceState.update('claudeTmux.activeAgent', next);
+      this.context.workspaceState.update('tmuxAgents.activeAgent', next);
       this.postActiveAgent();
     }
   },
 
   // Close a session whose agent has already exited back to an idle shell.
   // Used by the "Kill session" button on the stop notification and by the
-  // optional `claudeTmux.killOnExit` setting. Never touches mirrored sessions,
+  // optional `tmuxAgents.killOnExit` setting. Never touches mirrored sessions,
   // sessions outside this workspace, or panes where another process started.
   async killStoppedSession(agent, sessionName, { auto = false } = {}) {
     if (!sessionName || agentSpec(agent)?.attachSession) return false;
@@ -398,7 +398,7 @@ module.exports = {
     const s = await this.sessionNameForInstance(agent);
     const label = this.instanceLabel(agent);
     // A mirrored session belongs to the user, so it is not gated on the
-    // workspace root — but the confirmation says plainly that AgentMux did not
+    // workspace root — but the confirmation says plainly that TmuxAgents did not
     // create it, because killing it is not "cleaning up after ourselves".
     const mirrored = !!spec?.attachSession;
     const alive = mirrored
@@ -412,7 +412,7 @@ module.exports = {
     }
     const pick = await vscode.window.showWarningMessage(
       mirrored
-        ? `Kill tmux session "${s}"? AgentMux did not create it — it is only mirrored here, and anything running in it will stop.`
+        ? `Kill tmux session "${s}"? TmuxAgents did not create it — it is only mirrored here, and anything running in it will stop.`
         : `Kill tmux session "${s}"? ${label} and anything running in it will stop.`,
       { modal: true }, 'Kill'
     );
@@ -443,13 +443,13 @@ module.exports = {
       return;
     }
     const listed = await tmux(['list-sessions', '-F',
-      '#{session_name}\t#{session_path}\t#{session_created}\t#{session_attached}\t#{session_windows}\t#{@agentmux_root}\t#{@agentmux_agent_type}\t#{@claude_tmux_agent}']);
+      '#{session_name}\t#{session_path}\t#{session_created}\t#{session_attached}\t#{session_windows}\t#{@tmux_agents_root}\t#{@tmux_agents_agent_type}\t#{@tmux_agents_agent}']);
     if (!listed.ok) {
       vscode.window.showInformationMessage('No tmux server is running — nothing to clean up.');
       return;
     }
-    const prefixes = agentMuxPrefixes();
-    // Free-mode sessions are the user's own; AgentMux never created them, so
+    const prefixes = tmuxAgentsPrefixes();
+    // Free-mode sessions are the user's own; TmuxAgents never created them, so
     // they are never leftovers of ours and can never appear in this list.
     const mirrored = mirroredSessionNames();
     // Names currently in use, so a live agent is never mistaken for a leftover.
@@ -487,7 +487,7 @@ module.exports = {
       });
     }
     if (!items.length) {
-      vscode.window.showInformationMessage('No AgentMux tmux sessions for this project.');
+      vscode.window.showInformationMessage('No TmuxAgents tmux sessions for this project.');
       return;
     }
     const picked = await vscode.window.showQuickPick(items, {
@@ -640,7 +640,7 @@ module.exports = {
       return;
     }
     const sessions = await vscode.window.withProgress(
-      { location: { viewId: 'claudeTmux.view' }, title: `Loading ${spec.label} sessions…` },
+      { location: { viewId: 'tmuxAgents.view' }, title: `Loading ${spec.label} sessions…` },
       () => spec.listSessions(cwd)
     );
     if (!sessions.length) {
@@ -665,11 +665,11 @@ module.exports = {
 
   async warnCodexRuleConflict() {
     if (!cfg().get('codexReadClaudeRules') || !codexArgsHaveDeveloperOverride()) return;
-    const key = 'claudeTmux.codexRuleConflictWarned';
+    const key = 'tmuxAgents.codexRuleConflictWarned';
     if (this.context.workspaceState.get(key)) return;
     await this.context.workspaceState.update(key, true);
     vscode.window.showWarningMessage(
-      'Codex .claude rule loading was skipped because claudeTmux.codexArgs already defines developer_instructions. Merge the .claude directive there or remove that override.'
+      'Codex .claude rule loading was skipped because tmuxAgents.codexArgs already defines developer_instructions. Merge the .claude directive there or remove that override.'
     );
   },
 };

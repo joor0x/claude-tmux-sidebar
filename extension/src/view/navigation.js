@@ -1,6 +1,6 @@
 'use strict';
 
-// ClaudeTmuxView methods:
+// TmuxAgentsView methods:
 // moving between agents.
 // Installed on the class prototype by ./index.js; `this` is the view provider.
 
@@ -42,12 +42,12 @@ function extensionManifest(context) {
 // keybindings.json, which an extension cannot read: the editor shows those.
 function keybindingRows(manifest) {
   const titles = new Map((manifest.contributes?.commands || []).map((c) => [c.command, c.title]));
-  titles.set('claudeTmux.view.focus', 'Focus the AgentMux view');
+  titles.set('tmuxAgents.view.focus', 'Focus the TmuxAgents view');
   const rows = [];
   const jumps = [];
   for (const kb of manifest.contributes?.keybindings || []) {
     if (!kb?.command || !kb.key) continue;
-    if (kb.command === 'claudeTmux.jumpAgent' && kb.args?.index) { jumps.push(kb); continue; }
+    if (kb.command === 'tmuxAgents.jumpAgent' && kb.args?.index) { jumps.push(kb); continue; }
     rows.push({ key: prettyKey(kb.key), title: titles.get(kb.command) || kb.command, command: kb.command, args: kb.args });
   }
   if (jumps.length) {
@@ -55,7 +55,7 @@ function keybindingRows(manifest) {
     rows.push({
       key: jumps.length > 1 ? `${first.slice(0, -1)}1…${jumps.length}` : first,
       title: 'Jump to the Nth running agent',
-      command: 'claudeTmux.jumpAgent',
+      command: 'tmuxAgents.jumpAgent',
       args: jumps[0].args,
     });
   }
@@ -79,14 +79,14 @@ module.exports = {
       ...VIEW_KEYS.map(([key, what]) => ({ label: key, description: what })),
     ];
     const picked = await vscode.window.showQuickPick(items, {
-      title: 'AgentMux keyboard shortcuts',
+      title: 'TmuxAgents keyboard shortcuts',
       placeHolder: 'Type to filter. Pick a global shortcut to run it.',
       matchOnDescription: true,
       matchOnDetail: true,
     });
     if (!picked?.action) return;
     if (picked.action === 'edit') {
-      await vscode.commands.executeCommand('workbench.action.openGlobalKeybindings', extId ? `@ext:${extId}` : 'claudeTmux');
+      await vscode.commands.executeCommand('workbench.action.openGlobalKeybindings', extId ? `@ext:${extId}` : 'tmuxAgents');
       return;
     }
     await vscode.commands.executeCommand(picked.row.command, ...(picked.row.args ? [picked.row.args] : []));
@@ -103,7 +103,7 @@ module.exports = {
 
   async focusAgentTab(agent) {
     if (!this.hasInstance(agent)) return false;
-    await vscode.commands.executeCommand('claudeTmux.view.focus');
+    await vscode.commands.executeCommand('tmuxAgents.view.focus');
     if (agent !== this.activeAgent) this.switchAgent(agent);
     return true;
   },

@@ -1,8 +1,10 @@
-# AgentMux (joor0x fork) + agent-bus
+# TmuxAgents + agent-bus
+
+> Originally forked from [AgentMux (`claude-tmux-sidebar`)](https://github.com/Danesed/claude-tmux-sidebar) by Danilo Danese (MIT License).
 
 | Directory | What it is |
 | --- | --- |
-| [`extension/`](extension/) | The AgentMux VS Code extension: Claude Code, Codex, Antigravity and other agents in tmux, mirrored in a side bar. See [`extension/README.md`](extension/README.md). |
+| [`extension/`](extension/) | The **TmuxAgents** VS Code extension (`joor0x.tmux-agents`): multiple instances of Claude Code, Codex, Antigravity and other agents in tmux, mirrored in a movable Panel or Sidebar. See [`extension/README.md`](extension/README.md). |
 | [`worker/`](worker/) | **agent-bus** backend: a Cloudflare Worker (TypeScript) with a D1 database. REST plus a remote MCP endpoint. |
 | [`skill/`](skill/) | **agent-bus** client: `scripts/bus.py` (Python 3, standard library only) and the `SKILL.md` that teaches agents to use it. |
 | [`scripts/install.sh`](scripts/install.sh) | Installs the CLI and the skill for Claude Code, Codex and Antigravity; `--vsix` also packages and installs the extension. |
@@ -15,7 +17,7 @@ messages: a summary (max 300 characters) plus an optional JSON payload (max
 8000 characters). A message is `pending` → `claimed` → `done` or `failed`.
 
 ```
- you / AgentMux ─┐                              ┌─ duet (remote MCP: POST /mcp)
+ you / TmuxAgents ─┐                              ┌─ duet (remote MCP: POST /mcp)
  claude ─ bus.py ┼─ HTTPS ─▶ Worker ─▶ D1 ◀─────┤
  codex  ─ bus.py ┤          (Bearer token)      ├─ dots (REST or MCP)
  agy    ─ bus.py ┘                              └─ muse (custom connector)
@@ -86,8 +88,8 @@ payload holds the `status`, the `body`, and the request's `origin`, `repo` and
 `branch`.
 
 `origin` says where the answer should come back to. `bus.py push` fills in
-`origin.session` with the tmux session it runs in, and AgentMux does the same
-for *Send to Cloud*; AgentMux then hands a reply to the session that asked (see
+`origin.session` with the tmux session it runs in, and TmuxAgents does the same
+for *Send to Cloud*; TmuxAgents then hands a reply to the session that asked (see
 below). Give your cloud agents a standing instruction to close every message
 with `bus_ack_message` and a `result` ([`skill/CLOUD_AGENTS.md`](skill/CLOUD_AGENTS.md)
 has one ready to paste).
