@@ -8,7 +8,7 @@ compatibility_date = "2026-01-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "agent-bus"
-database_id = "e4101d96-1b18-480c-b9a7-78689542f1b4"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
 
 # Housekeeping (see `maintain` in src/index.ts). 0 turns either one off.
 [triggers]
